@@ -1,0 +1,176 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Each option declares both spellings once, shared by parsing and help.
+type option struct {
+	short, long, metavar, description string
+}
+
+func (o option) matches(arg string) bool {
+	return arg == o.short || arg == o.long
+}
+
+var (
+	helpOption = option{"-h", "--help", "", "显示帮助并退出"}
+	jsonOption = option{"-j", "--json", "", "以 JSON 数组输出任务"}
+)
+
+const settings = `配置项
+  description        任务说明，默认空
+  autostart          true / false，默认 false
+  working-directory  默认使用目标程序所在目录
+  stdin              输入文件，默认 NUL
+  stdout、stderr     分别追加到指定文件，默认各自写入 NUL
+  restart            never（默认）、on-failure、always
+  restart-delay      正时长，例如 500ms 或 5s，默认 5s`
+
+type commandHelp struct {
+	name, usage, summary, detail, example string
+	options                               []option
+	internal                              bool
+}
+
+func (c *commandHelp) flags() []option {
+	return append([]option{helpOption}, c.options...)
+}
+
+func (c *commandHelp) findOption(name string) (option, error) {
+	if helpOption.matches(name) {
+		return helpOption, nil
+	}
+	for _, opt := range c.options {
+		if opt.matches(name) {
+			return opt, nil
+		}
+	}
+	return option{}, fmt.Errorf("%s 不支持选项 %q", c.name, name)
+}
+
+var commands = []commandHelp{
+	{
+		name: "add", usage: "<name> <path> [options] [-- <parameters...>]", summary: "注册后台任务",
+		detail: `任务名在前，程序路径在后。选项可放在两者之前、之间或之后，每项只能指定一次。
+选项值可用空格或等号分隔，如 --restart=always。相对路径按调用目录解析。
+任务名以 - 开头时，在名称前加 --。程序路径和选项之后的 -- 用于分隔目标参数。
+目标参数原样保存，请勿放入明文凭据。注册后不会立即启动程序。`,
+		options: []option{
+			{"-d", "--description", "<text>", "任务说明，默认空"},
+			{"-a", "--autostart", "", "当前用户登录时启动，默认关闭"},
+			{"-w", "--working-directory", "<dir>", "工作目录，默认使用目标程序所在目录"},
+			{"-i", "--stdin", "<file>", "输入文件，默认 NUL"},
+			{"-o", "--stdout", "<file>", "追加标准输出，默认 NUL"},
+			{"-e", "--stderr", "<file>", "追加标准错误，默认 NUL"},
+			{"-r", "--restart", "<policy>", "never（默认）、on-failure、always"},
+			{"-t", "--restart-delay", "<duration>", "正时长，例如 500ms 或 5s，默认 5s"},
+		},
+		example: `add 本地服务 D:\Tools\worker.exe --autostart -r on-failure -- --config "D:\Config A\app.toml"`,
+	},
+	{
+		name: "list", usage: "[-j | --json]", summary: "列出当前用户的 Backrun 任务",
+		detail:  "默认显示名称、调度器状态和登录自启设置。JSON 模式下警告仍写入 stderr。",
+		example: "list -j", options: []option{jsonOption},
+	},
+	{
+		name: "status", usage: "<name>", summary: "查看任务状态和上次运行结果",
+		detail:  "显示调度器状态、登录自启、上次运行时间和结果。Running 也可能表示正在等待重启。",
+		example: "status 本地服务",
+	},
+	{
+		name: "start", usage: "<name>", summary: "请求调度器启动任务",
+		detail:  "已有实例时不会重复启动。请求成功后，可用 backrun status <name> 查看调度器状态。",
+		example: "start 本地服务",
+	},
+	{
+		name: "stop", usage: "<name>", summary: "停止监管器和受管进程",
+		detail:  "同时取消等待中的自动重启。任务定义和下次登录自启设置会保留。",
+		example: "stop 本地服务",
+	},
+	{
+		name: "restart", usage: "<name>", summary: "停止旧实例并按最新配置启动",
+		detail:  "等待旧实例停止，超时则取消启动。任务已停止时直接请求启动。",
+		example: "restart 本地服务",
+	},
+	{
+		name: "get", usage: "<name> [<key>]", summary: "列出非默认配置或读取单项值",
+		detail: "省略 key 时，每行输出一个非默认配置项，键和值用制表符分隔。全部为默认值时无输出。\n" +
+			"指定 key 时只输出该项的值，未设置时输出默认值。运行中的监管器可能仍使用旧配置。\n\n" + settings,
+		example: "get 本地服务\n  backrun get 本地服务 restart",
+	},
+	{
+		name: "set", usage: "<name> <key> <value>", summary: "设置一个配置项",
+		detail:  "相对路径按调用目录解析。进程和重启配置在下次启动监管器时生效。\n\n" + settings,
+		example: "set 本地服务 restart on-failure",
+	},
+	{
+		name: "reset", usage: "<name> <key>", summary: "恢复一个配置项的默认值",
+		detail:  "重置标准流只解除重定向，保留用户文件。需要立即应用时请执行 restart。\n\n" + settings,
+		example: "reset 本地服务 stderr",
+	},
+	{
+		name: "remove", usage: "<name>", summary: "删除已停止任务的定义",
+		detail:  "运行中的任务请先执行 backrun stop <name>。目标程序、工作目录和用户文件会保留。",
+		example: "remove 本地服务",
+	},
+	{
+		name: "repair", summary: "修复失效的监管程序路径",
+		detail:  "移动或改名后从新位置执行。只更新已失效的路径，仍可访问的其他副本会保留。",
+		example: "repair",
+	},
+	{
+		name: "help", usage: "[<subcmd>]", summary: "查看全局帮助或子命令用法",
+		detail:  "不指定子命令时显示全局帮助。backrun help add 与 backrun add -h、backrun add --help 等价。",
+		example: "help add",
+	},
+	{
+		name: "run", usage: "<name>", summary: "运行监管器（内部命令）", internal: true,
+		detail: "仅供 Windows 任务计划程序调用。手动启动任务请使用 backrun start <name>。",
+	},
+}
+
+func findCommand(name string) *commandHelp {
+	for i := range commands {
+		if commands[i].name == name {
+			return &commands[i]
+		}
+	}
+	return nil
+}
+
+func writeOptions(b *strings.Builder, flags []option) {
+	width := 0
+	for _, o := range flags {
+		width = max(width, len(o.short)+2+len(o.long)+1+len(o.metavar))
+	}
+	for _, o := range flags {
+		label := strings.TrimSpace(o.short + ", " + o.long + " " + o.metavar)
+		fmt.Fprintf(b, "  %-*s  %s\n", width, label, o.description)
+	}
+}
+
+// HelpFor also supplies the appropriate usage text on argument errors.
+func HelpFor(command string) string {
+	var b strings.Builder
+	c := findCommand(command)
+	if c == nil {
+		b.WriteString("Backrun · 当前用户的 Windows 后台应用管理器\n\n用法\n  backrun                 打开占位窗口\n  backrun <命令> [选项] [参数...]\n\n命令\n")
+		for _, cmd := range commands {
+			if !cmd.internal {
+				fmt.Fprintf(&b, "  %-48s %s\n", strings.TrimSpace(cmd.name+" "+cmd.usage), cmd.summary)
+			}
+		}
+		b.WriteString("\n选项\n")
+		writeOptions(&b, []option{helpOption})
+		b.WriteString("\n运行 backrun help <命令> 或 backrun <命令> -h 查看详细用法。\n")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "%s\n\n用法\n  backrun %s\n\n%s\n\n选项\n", c.summary, strings.TrimSpace(c.name+" "+c.usage), c.detail)
+	writeOptions(&b, c.flags())
+	if c.example != "" {
+		fmt.Fprintf(&b, "\n示例\n  backrun %s\n", c.example)
+	}
+	return b.String()
+}

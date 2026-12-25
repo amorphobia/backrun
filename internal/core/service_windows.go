@@ -1,0 +1,178 @@
+// Package core coordinates operations shared by the CLI and future GUI.
+package core
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/scheduler"
+	"github.com/amorphobia/backrun/internal/supervisor"
+)
+
+type Service struct {
+	*scheduler.Store
+	unlock func()
+	resume func()
+}
+
+// Serialize read/modify/write operations across CLI processes, including the
+// complete stop-wait-start sequence. Read-only commands need no management lock.
+func Open(command, name string) (*Service, error) {
+	s := new(Service)
+	var err error
+	switch command {
+	case "list", "get", "status":
+	default:
+		s.unlock, err = acquire("manage", 20000)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Keep an expiring timer from launching another process while the stop
+	// request is connecting to COM. Failed requests release this guard too.
+	if command == "stop" || command == "restart" {
+		s.resume, err = acquire(retryLock(name), 15000)
+		if err != nil {
+			s.unlock()
+			return nil, err
+		}
+	}
+	s.Store, err = scheduler.Open(command == "add")
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Service) Close() {
+	if s.Store != nil {
+		s.Store.Close()
+	}
+	if s.resume != nil {
+		s.resume()
+	}
+	if s.unlock != nil {
+		s.unlock()
+	}
+}
+
+func retryLock(name string) string { return "retry:" + strings.ToUpper(name) }
+
+func (s *Service) Add(name string, c config.Config) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	return s.Create(scheduler.Task{Name: name, Command: exe, Config: c})
+}
+
+func (s *Service) Configure(name, key string, value *string) error {
+	old, err := s.Get(name)
+	if err != nil {
+		return err
+	}
+	next := old
+	next.Config, err = old.Config.With(key, value)
+	if err != nil {
+		return err
+	}
+	if key == "autostart" {
+		next.HasLogon = next.Config.Autostart
+	}
+	return s.Update(old, next)
+}
+
+// Run is invoked by Task Scheduler. Release all COM resources before waiting
+// on a process tree, and use a single config snapshot for every restart.
+func Run(name string) uint32 {
+	s, err := scheduler.Open(false)
+	if err != nil {
+		return supervisor.ConfigError(name, err)
+	}
+	t, err := s.Get(name)
+	s.Close()
+	if err != nil {
+		return supervisor.ConfigError(name, err)
+	}
+	if !t.Active() {
+		return supervisor.ConfigError(name, errors.New("没有已调度的实例"))
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return supervisor.ConfigError(name, err)
+	}
+	if self != t.Command {
+		a, e1 := os.Stat(self)
+		b, e2 := os.Stat(t.Command)
+		if e1 != nil || e2 != nil || !os.SameFile(a, b) {
+			return supervisor.ConfigError(name, errors.New("监管程序与注册路径不一致"))
+		}
+	}
+	release, err := acquire("run:"+t.Name, 0)
+	if err != nil {
+		return supervisor.ConfigError(name, err)
+	}
+	defer release()
+	return supervisor.Run(t.Name, t.Config, func() error {
+		resume, err := acquire(retryLock(t.Name), 30000)
+		if err == nil {
+			resume()
+		}
+		return err
+	})
+}
+
+func (s *Service) Control(name, command string) (string, error) {
+	t, err := s.Get(name)
+	if err != nil {
+		return "", err
+	}
+	if t.State == "Unknown" {
+		return "", errors.New("调度器状态未知，无法安全启停")
+	}
+	if command == "start" && t.Active() {
+		return "任务已在运行或排队", nil
+	}
+	if command == "stop" || command == "restart" {
+		if t.Active() {
+			if err := s.Stop(name); err != nil {
+				return "", err
+			}
+			deadline := time.Now().Add(15 * time.Second)
+			for {
+				t, err = s.Get(name)
+				if err != nil {
+					return "", err
+				}
+				if !t.Active() && (t.State == "Ready" || t.State == "Disabled") {
+					break
+				}
+				if time.Now().After(deadline) {
+					return "", errors.New("等待旧实例退出超时，未请求新实例")
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
+	}
+	// Task Scheduler may already report Ready during process teardown.
+	// Wait for the old supervisor to release its lifetime mutex as well.
+	unlock, err := acquire("run:"+t.Name, 15000)
+	if err != nil {
+		return "", errors.New("等待旧监管进程退出失败，未请求新实例")
+	}
+	unlock()
+	if command == "stop" {
+		return "任务已停止", nil
+	}
+	if command != "start" && command != "restart" {
+		return "", errors.New("未知的启停命令")
+	}
+	if err := s.Start(name); err != nil {
+		return "", err
+	}
+	return "调度器已接受启动请求，目标程序的运行结果请通过 status 查看", nil
+}

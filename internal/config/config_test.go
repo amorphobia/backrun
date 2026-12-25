@@ -1,0 +1,157 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestValidateName(t *testing.T) {
+	// Supplementary characters need two UTF-16 units in a scheduler path.
+	limit := strings.Repeat("𠮷", 125)
+	for _, name := range []string{"mihomo", "服务 A", "a..b", "A & B", limit} {
+		if err := ValidateName(name); err != nil {
+			t.Errorf("ValidateName(%q): %v", name, err)
+		}
+	}
+	for _, name := range []string{
+		"", " ", " x", "x\u3000", ".", "..", "x.", "x\ty", "x\x00", "x\xff", "x\uffff",
+		"NUL", "con", "COM1", "LPT9", `a\b`, "a/b", "a:b", "a*", "a?", `a"`, "a<", "a>", "a|", limit + "x",
+	} {
+		if err := ValidateName(name); err == nil {
+			t.Errorf("invalid name accepted %q", name)
+		}
+	}
+}
+
+func TestNewResolvesOnlyFilePaths(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{nil, {}, {""}, {"-d", `..\相对 目录`, "", "  "}} {
+		c, err := New(`.\工具 A\app.exe`, args)
+		if err != nil || c.Executable != filepath.Join(cwd, "工具 A", "app.exe") || !slices.Equal(c.Arguments, args) {
+			t.Fatalf("New with args %q = %#v, %v", args, c, err)
+		}
+		for _, key := range []string{"working-directory", "stdin", "stdout", "stderr"} {
+			value := filepath.Join("相对路径", key)
+			c, err = c.With(key, &value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := c.Get(key); err != nil || got != filepath.Join(cwd, value) {
+				t.Errorf("Get(%q) = %q, %v", key, got, err)
+			}
+		}
+		if !slices.Equal(c.Arguments, args) {
+			t.Errorf("path updates changed target arguments to %q", c.Arguments)
+		}
+	}
+}
+
+func TestSetAndReset(t *testing.T) {
+	base := Config{Executable: `C:\bin\工具.exe`, Arguments: []string{"", "x y"}}
+	settings := []struct{ key, fallback, override string }{
+		{"description", "", "示例 & <说明>"},
+		{"autostart", "false", "true"},
+		{"working-directory", `C:\bin`, `D:\work`},
+		{"stdin", "NUL", `D:\in`},
+		{"stdout", "NUL", `D:\out`},
+		{"stderr", "NUL", `D:\err`},
+		{"restart", "never", "on-failure"},
+		{"restart-delay", "5s", "350ms"},
+	}
+	check := func(c Config, key, want string) {
+		t.Helper()
+		if got, err := c.Get(key); err != nil || got != want {
+			t.Fatalf("Get(%q) = %q, %v, want %q", key, got, err, want)
+		}
+	}
+	c := base
+	for _, s := range settings {
+		check(c, s.key, s.fallback)
+		next, err := c.With(s.key, &s.override)
+		if err != nil {
+			t.Fatalf("set %q: %v", s.key, err)
+		}
+		c = next
+	}
+	if c.Delay() != 350*time.Millisecond || base.Delay() != 5*time.Second {
+		t.Fatalf("delay = %v, original = %v", c.Delay(), base.Delay())
+	}
+	for _, s := range settings {
+		check(c, s.key, s.override)
+		next, err := c.With(s.key, nil)
+		if err != nil {
+			t.Fatalf("reset %q: %v", s.key, err)
+		}
+		check(next, s.key, s.fallback)
+		c = next
+	}
+	if !reflect.DeepEqual(c, base) {
+		t.Errorf("reset left overrides or changed other fields: %#v", c)
+	}
+}
+
+func TestSettingsExplicitDefaults(t *testing.T) {
+	c := Config{Executable: "C:\\bin\\app.exe", Arguments: []string{"--verbose"}}
+	for key, value := range map[string]string{
+		"autostart": "false", "description": "", "working-directory": "c:\\BIN\\.",
+		"stdin": "NUL", "stdout": "nul", "stderr": "\\\\.\\NUL",
+		"restart": "never", "restart-delay": "5000ms",
+	} {
+		var err error
+		c, err = c.With(key, &value)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range c.Settings() {
+		if !s.IsDefault {
+			t.Errorf("%s = %q should match its default", s.Key, s.Value)
+		}
+	}
+	if got, err := c.Get("restart-delay"); err != nil || got != "5000ms" {
+		t.Fatalf("saved delay = %q, %v", got, err)
+	}
+}
+
+func TestInvalidValues(t *testing.T) {
+	c := Config{Executable: `C:\bin\app.exe`}
+	for key, values := range map[string][]string{
+		"unknown": {"value"}, "autostart": {"", "1", "False", "yes"},
+		"restart": {"", "sometimes"}, "restart-delay": {"", "0s", "-1ms", "5", "NaN", "99999999999999h"},
+		"working-directory": {" ", "a?"}, "stdin": {""}, "stdout": {"x|y"}, "stderr": {"*.err"},
+		"description": {"a\x00b", "\xff"},
+	} {
+		for _, value := range values {
+			if _, err := c.With(key, &value); err == nil {
+				t.Errorf("accepted %q = %q", key, value)
+			}
+		}
+	}
+	if _, err := c.Get("unknown"); err == nil {
+		t.Error("read unknown key")
+	}
+	if _, err := c.With("unknown", nil); err == nil {
+		t.Error("reset unknown key")
+	}
+	for _, path := range []string{"", " ", "a\x00b", "x*y", `"app.exe"`} {
+		if _, err := New(path, nil); err == nil {
+			t.Errorf("accepted executable path %q", path)
+		}
+	}
+	for _, bad := range []Config{
+		{}, {Executable: "app.exe"}, {Executable: c.Executable, WorkingDirectory: "."},
+		{Executable: c.Executable, Stdout: "out.txt"}, {Executable: c.Executable, Arguments: []string{"ok", "x\x01"}},
+	} {
+		if err := bad.Validate(); err == nil {
+			t.Errorf("accepted invalid saved config %#v", bad)
+		}
+	}
+}

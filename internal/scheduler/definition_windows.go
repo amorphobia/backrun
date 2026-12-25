@@ -1,0 +1,121 @@
+package scheduler
+
+import (
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/amorphobia/backrun/internal/config"
+	"golang.org/x/sys/windows"
+)
+
+// Read identity from the scheduler's own task XML. The Automation UserId
+// properties may resolve SIDs to account names, even on the very first read.
+type definition struct {
+	XMLName     xml.Name `xml:"http://schemas.microsoft.com/windows/2004/02/mit/task Task"`
+	Source      string   `xml:"RegistrationInfo>Source"`
+	Description string   `xml:"RegistrationInfo>Description"`
+	Principals  []struct {
+		XMLName             xml.Name
+		UserID              string `xml:"UserId"`
+		LogonType, RunLevel string
+	} `xml:"Principals>Principal"`
+	Actions struct {
+		Items []struct {
+			XMLName            xml.Name
+			Command, Arguments string
+		} `xml:",any"`
+	}
+	Triggers struct {
+		Items []struct {
+			XMLName xml.Name
+			Enabled *bool
+			UserID  string `xml:"UserId"`
+		} `xml:",any"`
+	}
+	Settings struct {
+		MultipleInstancesPolicy string
+		RestartOnFailure        *struct{}
+	}
+}
+
+func actionArgs(name string) string {
+	// A name such as "-h" must remain an operand of the internal command.
+	if strings.HasPrefix(name, "-") {
+		return "run -- " + windows.EscapeArg(name)
+	}
+	return "run " + windows.EscapeArg(name)
+}
+
+func matchesSID(account, sid string) bool {
+	if account == sid {
+		return true
+	}
+	if account == "" || strings.HasPrefix(account, "S-1-") {
+		return false
+	}
+	resolved, _, _, err := windows.LookupSID("", account)
+	return err == nil && resolved.String() == sid
+}
+
+func parseDefinition(path, name, sid, taskXML, data string) (Task, error) {
+	var t Task
+	if err := config.ValidateName(name); err != nil {
+		return t, err
+	}
+	if !strings.EqualFold(path, folderPath+"\\"+name) {
+		return t, errors.New("任务路径不匹配")
+	}
+	// The BSTR is already decoded. Discard only the UTF-16 declaration.
+	if strings.HasPrefix(taskXML, "<?xml ") {
+		_, taskXML, _ = strings.Cut(taskXML, "?>")
+	}
+	var d definition
+	if err := xml.Unmarshal([]byte(taskXML), &d); err != nil {
+		return t, errors.New("无法解析计划任务 XML")
+	}
+	if d.Source != "Backrun" || len(d.Principals) != 1 {
+		return t, errors.New("来源或主体不属于 Backrun")
+	}
+	p := d.Principals[0]
+	if p.XMLName.Space != d.XMLName.Space || !matchesSID(p.UserID, sid) || p.LogonType != "InteractiveToken" || (p.RunLevel != "" && p.RunLevel != "LeastPrivilege") {
+		return t, errors.New("主体与当前用户或运行权限不符")
+	}
+	if len(d.Actions.Items) != 1 {
+		return t, errors.New("应当只有一个 Exec 动作")
+	}
+	a := d.Actions.Items[0]
+	// GetTask echoes the casing of its argument in Name and Path. The action
+	// retains the registered spelling, even when the lookup was lower-case.
+	prefix := "run "
+	if strings.HasPrefix(name, "-") && strings.EqualFold(a.Arguments, actionArgs(name)) {
+		prefix = "run -- "
+	}
+	operand, ok := strings.CutPrefix(a.Arguments, prefix)
+	if a.XMLName.Space != d.XMLName.Space || a.XMLName.Local != "Exec" || !filepath.IsAbs(a.Command) ||
+		!ok || !strings.EqualFold(operand, windows.EscapeArg(name)) {
+		return t, errors.New("监管动作与任务名不符")
+	}
+	name = strings.Trim(operand, "\"")
+	if d.Settings.RestartOnFailure != nil || (d.Settings.MultipleInstancesPolicy != "" && d.Settings.MultipleInstancesPolicy != "IgnoreNew") {
+		return t, errors.New("调度器的重试或多实例策略有冲突")
+	}
+	c, err := config.Decode(data)
+	if err != nil {
+		return t, fmt.Errorf("任务数据无效: %w", err)
+	}
+	c.Description = d.Description
+	if len(d.Triggers.Items) > 1 {
+		return t, errors.New("存在额外触发器")
+	}
+	if len(d.Triggers.Items) == 1 {
+		tr := d.Triggers.Items[0]
+		if tr.XMLName.Space != d.XMLName.Space || tr.XMLName.Local != "LogonTrigger" || !matchesSID(tr.UserID, sid) {
+			return t, errors.New("触发器不属于当前用户")
+		}
+		c.Autostart = tr.Enabled == nil || *tr.Enabled
+	}
+	return Task{Name: name, Command: a.Command, Config: c, HasLogon: len(d.Triggers.Items) == 1}, nil
+}

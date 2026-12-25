@@ -1,0 +1,47 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"testing"
+
+	"github.com/amorphobia/backrun/internal/config"
+)
+
+func TestGet(t *testing.T) {
+	c := config.Config{Executable: "C:\\bin\\app.exe", Arguments: []string{"private"}}
+	check := func(key, want string) {
+		t.Helper()
+		var out bytes.Buffer
+		if err := get(&out, c, key); err != nil || out.String() != want {
+			t.Fatalf("get %q = %q, %v, want %q", key, out.String(), err, want)
+		}
+	}
+	check("", "")
+	check("restart", "never\n")
+	check("description", "\n")
+	c.Description = "本地服务"
+	c.Autostart = true
+	c.WorkingDirectory = "D:\\work dir"
+	c.Stdin, c.Stdout, c.Stderr = "D:\\in", "D:\\out", "D:\\err"
+	c.Restart, c.RestartDelay = "on-failure", "1500ms"
+	check("", "description\t本地服务\nautostart\ttrue\nworking-directory\tD:\\work dir\n"+
+		"stdin\tD:\\in\nstdout\tD:\\out\nstderr\tD:\\err\nrestart\ton-failure\nrestart-delay\t1500ms\n")
+	check("restart-delay", "1500ms\n")
+
+	c = config.Config{Executable: c.Executable, Description: "一\n二\t三", Restart: "never", RestartDelay: "1s"}
+	check("", "description\t\"一\\n二\\t三\"\nrestart-delay\t1s\n")
+	check("description", "一\n二\t三\n")
+}
+
+func TestGetWriteError(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	r.Close()
+	for _, key := range []string{"", "autostart"} {
+		if err := get(w, config.Config{Autostart: true}, key); !errors.Is(err, io.ErrClosedPipe) {
+			t.Errorf("get %q on closed pipe returned %v", key, err)
+		}
+	}
+}

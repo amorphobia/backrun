@@ -1,0 +1,191 @@
+// Package config describes a task independently of COM and the command line.
+package config
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
+)
+
+type Config struct {
+	Description           string
+	Autostart             bool
+	Executable            string
+	Arguments             []string
+	WorkingDirectory      string
+	Stdin, Stdout, Stderr string
+	Restart, RestartDelay string
+}
+
+func ValidateName(name string) error {
+	// Leave room for the folder and terminator in a MAX_PATH task path.
+	// Windows can impose a shorter limit on the underlying task file.
+	if name == "" || strings.TrimSpace(name) != name || strings.HasSuffix(name, ".") ||
+		strings.ContainsAny(name, "\\/:*?\"<>|") || strings.IndexFunc(name, unicode.IsControl) >= 0 ||
+		!filepath.IsLocal(name) || !validText(name) || len(utf16.Encode([]rune(name))) > 250 {
+		return errors.New("任务名无效，请缩短名称并避免路径分隔符、保留名、末尾句点和首尾空白")
+	}
+	return nil
+}
+
+func validText(s string) bool {
+	return utf8.ValidString(s) && strings.IndexFunc(s, func(r rune) bool {
+		return (r < 0x20 && r != '\t' && r != '\n' && r != '\r') || r == 0xfffe || r == 0xffff
+	}) < 0
+}
+
+func absolute(path string) (string, error) {
+	if strings.TrimSpace(path) == "" || !validText(path) || strings.ContainsAny(path, "\"<>|*?") {
+		return "", errors.New("请指定有效的文件或目录路径")
+	}
+	return filepath.Abs(path)
+}
+
+func New(exe string, args []string) (Config, error) {
+	path, err := absolute(exe)
+	if err != nil {
+		return Config{}, err
+	}
+	c := Config{Executable: path, Arguments: args}
+	return c, c.Validate()
+}
+
+func (c Config) Directory() string {
+	if c.WorkingDirectory != "" {
+		return c.WorkingDirectory
+	}
+	return filepath.Dir(c.Executable)
+}
+
+func (c Config) Policy() string {
+	if c.Restart == "" {
+		return "never"
+	}
+	return c.Restart
+}
+
+func (c Config) Delay() time.Duration {
+	if c.RestartDelay == "" {
+		return 5 * time.Second
+	}
+	d, _ := time.ParseDuration(c.RestartDelay)
+	return d
+}
+
+func (c Config) Validate() error {
+	if c.Executable == "" {
+		return errors.New("缺少目标程序路径")
+	}
+	for _, p := range []string{c.Executable, c.WorkingDirectory, c.Stdin, c.Stdout, c.Stderr} {
+		if p == "" {
+			continue
+		}
+		if _, err := absolute(p); err != nil || !filepath.IsAbs(p) {
+			return errors.New("配置中的路径必须是有效的绝对路径")
+		}
+	}
+	for _, a := range c.Arguments {
+		if !validText(a) {
+			return errors.New("目标参数含有 XML 不支持的字符")
+		}
+	}
+	return c.validateSettings()
+}
+
+func (c Config) validateSettings() error {
+	if !validText(c.Description) {
+		return errors.New("说明含有 XML 不支持的字符")
+	}
+	switch c.Policy() {
+	case "never", "on-failure", "always":
+	default:
+		return errors.New("restart 仅支持 never、on-failure、always")
+	}
+	if c.Delay() <= 0 {
+		return errors.New("restart-delay 需要正时长，如 5s")
+	}
+	return nil
+}
+
+type Setting struct {
+	Key, Value string
+	IsDefault  bool
+}
+
+func streamSetting(key, path string) Setting {
+	value := cmp.Or(path, "NUL")
+	return Setting{key, value, strings.EqualFold(value, "NUL") || strings.EqualFold(value, "\\\\.\\NUL")}
+}
+
+// Settings lists only configurable keys, in help order. Compare effective
+// values while preserving the saved spelling for single-key queries.
+func (c Config) Settings() []Setting {
+	defaults := Config{Executable: c.Executable}
+	dir := c.Directory()
+	return []Setting{
+		{"description", c.Description, c.Description == ""},
+		{"autostart", strconv.FormatBool(c.Autostart), !c.Autostart},
+		{"working-directory", dir, strings.EqualFold(filepath.Clean(dir), defaults.Directory())},
+		streamSetting("stdin", c.Stdin),
+		streamSetting("stdout", c.Stdout),
+		streamSetting("stderr", c.Stderr),
+		{"restart", c.Policy(), c.Policy() == defaults.Policy()},
+		{"restart-delay", cmp.Or(c.RestartDelay, defaults.Delay().String()), c.Delay() == defaults.Delay()},
+	}
+}
+
+func (c Config) Get(key string) (string, error) {
+	for _, s := range c.Settings() {
+		if s.Key == key {
+			return s.Value, nil
+		}
+	}
+	return "", fmt.Errorf("未知配置项 %q，请查看 backrun help get", key)
+}
+
+// With checks a setting independently of the target. Call Validate before
+// registering a complete definition. A nil value removes an override.
+func (c Config) With(key string, value *string) (Config, error) {
+	var s string
+	if value != nil {
+		s = *value
+	}
+	switch key {
+	case "description":
+		c.Description = s
+	case "autostart":
+		if value != nil && s != "true" && s != "false" {
+			return c, errors.New("autostart 仅支持 true 或 false")
+		}
+		c.Autostart = s == "true"
+	case "working-directory", "stdin", "stdout", "stderr":
+		if value != nil {
+			path, err := absolute(s)
+			if err != nil {
+				return c, fmt.Errorf("%s: %w", key, err)
+			}
+			s = path
+		}
+		target := map[string]*string{"working-directory": &c.WorkingDirectory, "stdin": &c.Stdin, "stdout": &c.Stdout, "stderr": &c.Stderr}
+		*target[key] = s
+	case "restart", "restart-delay":
+		if value != nil && s == "" {
+			return c, fmt.Errorf("%s 不能为空，恢复默认值请使用 reset", key)
+		}
+		if key == "restart" {
+			c.Restart = s
+		} else {
+			c.RestartDelay = s
+		}
+	default:
+		return c, fmt.Errorf("未知配置项 %q，请查看 backrun help set", key)
+	}
+	return c, c.validateSettings()
+}

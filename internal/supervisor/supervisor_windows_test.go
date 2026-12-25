@@ -1,0 +1,316 @@
+package supervisor
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/amorphobia/backrun/internal/config"
+	"golang.org/x/sys/windows"
+)
+
+func helper(t *testing.T, dir, action string, args ...string) config.Config {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return config.Config{
+		Executable: exe, WorkingDirectory: dir,
+		Arguments: append([]string{"-test.run=^TestSupervisorChild$", "--", action}, args...),
+	}
+}
+
+func command(c config.Config) *exec.Cmd {
+	cmd := exec.Command(c.Executable, c.Arguments...)
+	cmd.Dir = c.WorkingDirectory
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	return cmd
+}
+
+// Run this same test binary in the real Windows Job. No scheduler, user
+// program, event source or console window is needed for these tests.
+func TestSupervisorChild(t *testing.T) {
+	if len(os.Args) < 4 || os.Args[2] != "--" {
+		return
+	}
+	args := os.Args[4:]
+	switch os.Args[3] {
+	case "streams":
+		io.Copy(os.Stdout, os.Stdin)
+		io.WriteString(os.Stdout, "out")
+		io.WriteString(os.Stderr, "err")
+	case "argv":
+		json.NewEncoder(os.Stdout).Encode(args)
+	case "handoff":
+		child := command(helper(t, ".", "successor", args[0]))
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		os.Exit(23)
+	case "successor":
+		os.WriteFile("pid", []byte(strconv.Itoa(os.Getpid())), 0600)
+		delay, _ := time.ParseDuration(args[0])
+		time.Sleep(delay)
+		os.WriteFile("done", []byte("1"), 0600)
+	case "supervise":
+		c := helper(t, ".", "handoff", "10s")
+		log := &events{write: func(_ uint32, msg string) error { _, err := fmt.Fprintln(os.Stderr, msg); return err }}
+		os.Exit(int(run(c, log, allowRetry)))
+	case "retry":
+		io.WriteString(os.Stdout, "round")
+		if _, err := os.Stat("started"); os.IsNotExist(err) {
+			if err := os.WriteFile("started", []byte("1"), 0600); err == nil {
+				os.Exit(23)
+			}
+		}
+	case "mark":
+		os.WriteFile("started", []byte("1"), 0600)
+	default:
+		t.Fatal("unknown helper action")
+	}
+	os.Exit(0)
+}
+
+func discardEvents() *events {
+	return &events{write: func(uint32, string) error { return windows.ERROR_ACCESS_DENIED }}
+}
+
+func allowRetry() error { return nil }
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func once(t *testing.T, c config.Config, want uint32) {
+	t.Helper()
+	code, f := runOnce(c)
+	if f != nil {
+		t.Fatalf("%s failed: %v", f.stage, f.err)
+	}
+	if code != want {
+		t.Fatalf("exit %d, want %d", code, want)
+	}
+}
+
+func TestStreams(t *testing.T) {
+	dir := t.TempDir()
+	c := helper(t, dir, "streams")
+	once(t, c, 0)
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatalf("unexpected files %v, error %v", files, err)
+	}
+	c.Stdout = filepath.Join(dir, "中文 输出")
+	once(t, c, 0)
+	c.Stdin, c.Stderr = filepath.Join(dir, "in"), filepath.Join(dir, "err")
+	const raw = "\x00\xff\x80\r\n"
+	if err := os.WriteFile(c.Stdin, []byte(raw), 0600); err != nil {
+		t.Fatal(err)
+	}
+	once(t, c, 0)
+	if read(t, c.Stdout) != "out"+raw+"out" || read(t, c.Stderr) != "err" {
+		t.Fatal("separate streams lost bytes or existing content")
+	}
+	c.Stdin, c.Stdout = "", c.Stderr
+	once(t, c, 0)
+	if got := read(t, c.Stdout); got != "errouterr" {
+		t.Fatalf("merged output %q", got)
+	}
+}
+
+func TestArguments(t *testing.T) {
+	dir := t.TempDir()
+	want := []string{"", "a b", "a\"b", "a b\\", "&", "<", "中文"}
+	c := helper(t, dir, "argv", want...)
+	c.Stdout = filepath.Join(dir, "args")
+	once(t, c, 0)
+	var got []string
+	if err := json.Unmarshal([]byte(read(t, c.Stdout)), &got); err != nil || !slices.Equal(got, want) {
+		t.Fatalf("arguments %q, error %v", got, err)
+	}
+}
+
+func TestHandoff(t *testing.T) {
+	dir := t.TempDir()
+	c := helper(t, dir, "handoff", "200ms")
+	once(t, c, 23)
+	if read(t, filepath.Join(dir, "done")) != "1" {
+		t.Fatal("did not wait for successor")
+	}
+}
+
+func TestKillSupervisorClosesJob(t *testing.T) {
+	dir := t.TempDir()
+	cmd := command(helper(t, dir, "supervise"))
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		close(done)
+	}()
+	defer func() {
+		_ = cmd.Process.Kill()
+		<-done
+	}()
+	var pid uint64
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); {
+		b, err := os.ReadFile(filepath.Join(dir, "pid"))
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if pid, _ = strconv.ParseUint(string(b), 10, 32); pid != 0 {
+			break
+		}
+		select {
+		case <-done:
+			t.Fatalf("supervisor exited before successor was ready: %v", cmd.ProcessState)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if pid == 0 {
+		t.Fatal("successor did not report its PID within 5s")
+	}
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := windows.WaitForSingleObject(h, 3000); err != nil || state != windows.WAIT_OBJECT_0 {
+		t.Fatalf("successor survived supervisor, wait=%d, error %v", state, err)
+	}
+}
+
+func TestRejectedJobCannotRun(t *testing.T) {
+	dir := t.TempDir()
+	c := helper(t, dir, "mark")
+	var std streams
+	defer std.close()
+	if f := std.prepare(c); f != nil {
+		t.Fatal(f.err)
+	}
+	if p, f := launch(c, std, windows.InvalidHandle); f == nil {
+		windows.TerminateProcess(p, 1)
+		windows.CloseHandle(p)
+		t.Fatal("process created with invalid Job")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "started")); !os.IsNotExist(err) {
+		t.Fatal("unmanaged process ran")
+	}
+}
+
+func TestPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		policy           string
+		success, failure bool
+	}{
+		{"never", false, false},
+		{"on-failure", false, true},
+		{"always", true, true},
+	} {
+		if shouldRestart(tc.policy, 0) != tc.success || shouldRestart(tc.policy, 23) != tc.failure {
+			t.Errorf("incorrect restart decision for %q", tc.policy)
+		}
+	}
+}
+
+func TestRetry(t *testing.T) {
+	dir := t.TempDir()
+	c := helper(t, dir, "retry")
+	c.Stdout = filepath.Join(dir, "out")
+	c.Restart, c.RestartDelay = "on-failure", "30ms"
+	start := time.Now()
+	if code := run(c, discardEvents(), allowRetry); code != 0 || time.Since(start) < 30*time.Millisecond {
+		t.Fatalf("retry exit %d after %s", code, time.Since(start))
+	}
+	if got := read(t, c.Stdout); got != "roundround" {
+		t.Fatalf("unexpected attempts %q", got)
+	}
+}
+
+func TestBlockedRetry(t *testing.T) {
+	dir := t.TempDir()
+	c := helper(t, dir, "retry")
+	c.Stdout = filepath.Join(dir, "out")
+	c.Restart, c.RestartDelay = "always", "1ms"
+	code := run(c, discardEvents(), func() error { return windows.ERROR_TIMEOUT })
+	if code != failureBase|eventConfig || read(t, c.Stdout) != "round" {
+		t.Fatalf("retry guard ignored: %#x", code)
+	}
+}
+
+func TestStartupFailuresDoNotRetry(t *testing.T) {
+	dir := t.TempDir()
+	c := helper(t, dir, "mark")
+	c.Restart, c.RestartDelay = "always", "1ms"
+	c.Stderr = dir
+	if code := run(c, discardEvents(), allowRetry); code != failureBase|eventStream {
+		t.Fatalf("redirect failure code %#x", code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "started")); !os.IsNotExist(err) {
+		t.Fatal("target started with invalid redirect")
+	}
+	c.Executable, c.Stderr = filepath.Join(dir, "missing.exe"), ""
+	if code := run(c, discardEvents(), allowRetry); code != failureBase|eventProcess {
+		t.Fatalf("process failure code %#x", code)
+	}
+}
+
+func TestEvents(t *testing.T) {
+	var messages []string
+	log := &events{name: "测试", write: func(id uint32, msg string) error {
+		messages = append(messages, msg)
+		return windows.ERROR_ACCESS_DENIED
+	}}
+	f := &failure{eventConfig, "读取配置", fmt.Errorf("secret: %w", windows.ERROR_FILE_NOT_FOUND)}
+	for range 2 {
+		if got := log.fail(f); got != failureBase|eventConfig {
+			t.Fatalf("log error replaced original failure %#x", got)
+		}
+	}
+	if len(messages) != 1 || strings.Contains(messages[0], "secret") || !strings.Contains(messages[0], "[测试] 读取配置 失败，Win32 2") {
+		t.Fatalf("unexpected events %q", messages)
+	}
+}
+
+func TestRepeatedRunsReleaseHandles(t *testing.T) {
+	count := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetProcessHandleCount")
+	handles := func() uint32 {
+		var n uint32
+		if rc, _, err := count.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&n))); rc == 0 {
+			t.Fatal(err)
+		}
+		return n
+	}
+	c := helper(t, t.TempDir(), "streams")
+	once(t, c, 0)
+	before := handles()
+	for range 20 {
+		once(t, c, 0)
+	}
+	after := handles()
+	t.Logf("handles before and after 20 launches: %d -> %d", before, after)
+	if after > before+4 {
+		t.Fatal("unexpected handle growth")
+	}
+}

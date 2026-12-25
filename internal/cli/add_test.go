@@ -1,0 +1,95 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/amorphobia/backrun/internal/config"
+)
+
+func TestAddCoversSettings(t *testing.T) {
+	cmd := findCommand("add")
+	help := HelpFor("add")
+	for _, s := range (config.Config{}).Settings() {
+		opt, err := cmd.findOption("--" + s.Key)
+		if err != nil || !strings.Contains(help, opt.short+", "+opt.long) {
+			t.Errorf("missing add option or help for %s", s.Key)
+		}
+	}
+}
+
+func TestAddOptionPositions(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name, exe = "本地 服务", "worker.exe"
+	params := []string{"-a", "--restart=never", "-d", "--help", "--", "", "a b", "x\"y"}
+	want := config.Config{
+		Executable: filepath.Join(cwd, exe), Arguments: params,
+		Description: "服务 A=B", Autostart: true, WorkingDirectory: filepath.Join(cwd, "工作 目录"),
+		Stdin: filepath.Join(cwd, "in"), Stdout: filepath.Join(cwd, "out"), Stderr: filepath.Join(cwd, "err"),
+		Restart: "on-failure", RestartDelay: "500ms",
+	}
+	long := []string{"--description", "服务 A=B", "--autostart", "--working-directory", "工作 目录",
+		"--stdin", "in", "--stdout", "out", "--stderr", "err", "--restart", "on-failure", "--restart-delay", "500ms"}
+	short := []string{"-d", "服务 A=B", "-a", "-w", "工作 目录", "-i", "in", "-o", "out", "-e", "err", "-r", "on-failure", "-t", "500ms"}
+	for _, args := range [][]string{
+		slices.Concat([]string{name, exe}, long),
+		slices.Concat(short, []string{name, exe}),
+		slices.Concat([]string{name}, long, []string{exe}),
+		{"--autostart=true", name, "--description=服务 A=B", "-w", "工作 目录", exe,
+			"--stdin=in", "-o", "out", "--stderr=err", "--restart=on-failure", "-t", "500ms"},
+	} {
+		input := slices.Concat([]string{"add"}, args, []string{"--"}, params)
+		got, err := Parse(input)
+		if err != nil || got.Command != "add" || got.Help || got.Name != name || !reflect.DeepEqual(got.Config, want) {
+			t.Errorf("Parse(%q) = %+v, %v, want configuration %+v", input, got, err, want)
+		}
+	}
+}
+
+func TestAddOptionBoundaries(t *testing.T) {
+	for _, args := range [][]string{{"add", "demo", "-h"}, {"add", "demo", "app.exe", "-a", "--help"}} {
+		if r, err := Parse(args); err != nil || !r.Help || r.Command != "add" {
+			t.Errorf("expected add help for %q, got %+v, %v", args, r, err)
+		}
+	}
+	r, err := Parse([]string{"add", "--", "-h", "app.exe", "--", "-a"})
+	if err != nil || r.Help || r.Name != "-h" || r.Config.Autostart || !slices.Equal(r.Config.Arguments, []string{"-a"}) {
+		t.Errorf("escaped name and target args: %+v, %v", r, err)
+	}
+	r, err = Parse([]string{"add", "--", "-worker", "app.exe", "-a", "--", "--help"})
+	if err != nil || r.Help || r.Name != "-worker" || !r.Config.Autostart || !slices.Equal(r.Config.Arguments, []string{"--help"}) {
+		t.Errorf("options after an escaped name: %+v, %v", r, err)
+	}
+	r, err = Parse([]string{"add", "-a", "false", "app.exe"})
+	if err != nil || !r.Config.Autostart || r.Name != "false" {
+		t.Errorf("autostart consumed the name: %+v, %v", r, err)
+	}
+	r, err = Parse([]string{"add", "demo", "app.exe", "--autostart=false", "--description=--help"})
+	if err != nil || r.Help || r.Config.Autostart || r.Config.Description != "--help" {
+		t.Errorf("explicit option values: %+v, %v", r, err)
+	}
+}
+
+func TestAddInvalidOptions(t *testing.T) {
+	for _, args := range [][]string{
+		{"-a", "demo", "app.exe", "--autostart=false"},
+		{"demo", "-r", "always", "app.exe", "--restart=always"},
+		{"demo", "app.exe", "-d", "", "-d", "again"},
+		{"demo", "--unknown", "app.exe"}, {"demo", "app.exe", "-j"},
+		{"demo", "app.exe", "--description", "--"}, {"demo", "app.exe", "-o"}, {"-d", "-a", "demo", "app.exe"},
+		{"demo", "app.exe", "--stdin="}, {"demo", "app.exe", "--autostart=yes"},
+		{"demo", "app.exe", "-r", "invalid"}, {"demo", "app.exe", "-t", "0s"},
+		{"demo", "app.exe", "-a", "target-arg"}, {"demo", "-a", "--", "app.exe"},
+	} {
+		if _, err := Parse(append([]string{"add"}, args...)); err == nil {
+			t.Errorf("accepted invalid add arguments %q", args)
+		}
+	}
+}

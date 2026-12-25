@@ -1,0 +1,300 @@
+package scheduler
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/amorphobia/backrun/internal/config"
+	"github.com/go-ole/go-ole"
+)
+
+const (
+	taskCreate       = 2
+	taskUpdate       = 4
+	interactiveToken = 3
+	logonTrigger     = 9
+	execAction       = 0
+)
+
+type Task struct {
+	Name       string
+	Command    string
+	Config     config.Config
+	State      string
+	LastRun    string
+	LastResult *uint32
+	HasLogon   bool
+	instances  int32
+}
+
+func (t Task) Active() bool { return t.instances > 0 || t.State == "Running" || t.State == "Queued" }
+
+func (s *Store) registered(b *batch, name string) *ole.IDispatch {
+	if err := config.ValidateName(name); err != nil {
+		b.err = err
+		return nil
+	}
+	if s.folder == nil {
+		b.err = fmt.Errorf("任务 %q 不存在，请先 add", name)
+		return nil
+	}
+	reg := b.method(s.folder, "GetTask", name)
+	if missing(b.err) {
+		b.err = fmt.Errorf("任务 %q 不存在，请先 add: %w", name, b.err)
+	}
+	return reg
+}
+
+func (s *Store) inspect(b *batch, reg *ole.IDispatch) (Task, *ole.IDispatch, error) {
+	path := b.text(reg, "Path")
+	name := b.text(reg, "Name")
+	def := b.object(reg, "Definition")
+	doc := b.text(def, "XmlText")
+	data := b.text(def, "Data")
+	if b.err != nil {
+		return Task{}, nil, b.err
+	}
+	t, err := parseDefinition(path, name, s.sid, doc, data)
+	if err != nil {
+		return Task{}, nil, fmt.Errorf("%q: %w，保留原任务", name, err)
+	}
+	state := b.number(reg, "State")
+	t.instances = b.number(b.method(reg, "GetInstances", 0), "Count")
+	if b.err != nil {
+		return Task{}, nil, b.err
+	}
+	t.State = "Unknown"
+	if state >= 1 && state <= 4 {
+		t.State = []string{"", "Disabled", "Queued", "Ready", "Running"}[state]
+	}
+	// LastRunTime is a local OLE DATE. Unavailable history is not a
+	// registration error and should not prevent the task being managed.
+	var history batch
+	defer history.close()
+	if tm, ok := history.get(reg, "LastRunTime").(time.Time); ok && tm.Year() >= 1901 {
+		t.LastRun = tm.Format("2006-01-02 15:04:05")
+	}
+	var result batch
+	defer result.close()
+	if n, ok := result.get(reg, "LastTaskResult").(int32); ok && (t.LastRun != "" || n != 0x41303) {
+		code := uint32(n)
+		t.LastResult = &code
+	}
+	return t, def, nil
+}
+
+func (s *Store) Get(name string) (Task, error) {
+	var b batch
+	defer b.close()
+	t, _, err := s.inspect(&b, s.registered(&b, name))
+	return t, err
+}
+
+// List separates per-task rejections from errors enumerating the folder.
+func (s *Store) List() ([]Task, []error, error) {
+	tasks := []Task{}
+	var warnings []error
+	if s.folder == nil {
+		return tasks, nil, nil
+	}
+	var b batch
+	defer b.close()
+	collection := b.method(s.folder, "GetTasks", 1) // TASK_ENUM_HIDDEN
+	count := b.number(collection, "Count")
+	if b.err != nil {
+		return nil, nil, b.err
+	}
+	for i := 1; i <= int(count); i++ {
+		var one batch
+		t, _, err := s.inspect(&one, one.object(collection, "Item", i))
+		one.close()
+		if err != nil {
+			warnings = append(warnings, err)
+			continue
+		}
+		tasks = append(tasks, t)
+	}
+	sort.Slice(tasks, func(i, j int) bool { return strings.ToLower(tasks[i].Name) < strings.ToLower(tasks[j].Name) })
+	return tasks, warnings, nil
+}
+
+func (s *Store) Create(t Task) error {
+	if err := config.ValidateName(t.Name); err != nil {
+		return err
+	}
+	if s.folder == nil {
+		return errors.New("未创建 Backrun 任务目录")
+	}
+	data, err := config.Encode(t.Config)
+	if err != nil {
+		return err
+	}
+	var b batch
+	defer b.close()
+	def := b.method(s.service, "NewTask", 0)
+	info := b.object(def, "RegistrationInfo")
+	b.put(info, "Source", "Backrun")
+	if t.Config.Description != "" {
+		b.put(info, "Description", t.Config.Description)
+	}
+	p := b.object(def, "Principal")
+	b.put(p, "UserId", s.sid)
+	b.put(p, "LogonType", interactiveToken)
+	b.put(p, "RunLevel", 0)
+	settings := b.object(def, "Settings")
+	b.put(settings, "MultipleInstances", 2) // TASK_INSTANCES_IGNORE_NEW
+	b.put(settings, "DisallowStartIfOnBatteries", false)
+	b.put(settings, "StopIfGoingOnBatteries", false)
+	b.put(settings, "ExecutionTimeLimit", "PT0S")
+	b.put(settings, "AllowDemandStart", true)
+	b.put(settings, "AllowHardTerminate", true)
+	b.put(settings, "Enabled", true)
+	b.put(def, "Data", data)
+	if t.Config.Autostart {
+		t.HasLogon = true
+		s.setLogon(&b, def, true)
+	}
+	exec := b.method(b.object(def, "Actions"), "Create", execAction)
+	b.put(exec, "Path", t.Command)
+	b.put(exec, "Arguments", actionArgs(t.Name))
+	return s.save(&b, def, t, taskCreate)
+}
+
+func (s *Store) setLogon(b *batch, def *ole.IDispatch, enabled bool) {
+	col := b.object(def, "Triggers")
+	if b.number(col, "Count") != 0 {
+		if enabled {
+			b.put(b.object(col, "Item", 1), "Enabled", true)
+		} else {
+			b.call(col, "Remove", 1)
+		}
+	} else if enabled {
+		tr := b.method(col, "Create", logonTrigger)
+		b.put(tr, "UserId", s.sid)
+		b.put(tr, "Enabled", true)
+	}
+}
+
+func (s *Store) save(b *batch, def *ole.IDispatch, t Task, flags int) error {
+	if b.err != nil {
+		return b.err
+	}
+	b.call(s.folder, "RegisterTaskDefinition", t.Name, def, flags, s.sid, nil, interactiveToken, nil)
+	if b.err != nil {
+		var ce *comError
+		if flags == taskCreate && errors.As(b.err, &ce) && (ce.code == 0x800700b7 || ce.code == 0x80070050) {
+			return fmt.Errorf("任务 %q 已存在，请更换名称: %w", t.Name, b.err)
+		}
+		if errors.As(b.err, &ce) && ce.code == 0x800700a1 {
+			return fmt.Errorf("调度器拒绝了任务路径，请缩短名称或移除无效字符: %w", b.err)
+		}
+		return fmt.Errorf("注册任务 %q: %w", t.Name, b.err)
+	}
+	check, err := s.Get(t.Name)
+	if err != nil {
+		return fmt.Errorf("已注册，回读失败: %w", err)
+	}
+	if !sameDefinition(check, t) {
+		return fmt.Errorf("任务 %q 回读配置不一致，请检查任务定义", t.Name)
+	}
+	return nil
+}
+
+func sameDefinition(a, b Task) bool {
+	if len(a.Config.Arguments) == 0 {
+		a.Config.Arguments = nil
+	}
+	if len(b.Config.Arguments) == 0 {
+		b.Config.Arguments = nil
+	}
+	return a.Name == b.Name && a.Command == b.Command && a.HasLogon == b.HasLogon && reflect.DeepEqual(a.Config, b.Config)
+}
+
+// Re-read before changing the task, preserving unrelated scheduler properties.
+func (s *Store) Update(old, next Task) error {
+	if old.Name != next.Name {
+		return errors.New("不支持重命名")
+	}
+	if err := next.Config.Validate(); err != nil {
+		return err
+	}
+	var b batch
+	defer b.close()
+	current, def, err := s.inspect(&b, s.registered(&b, old.Name))
+	if err != nil {
+		return err
+	}
+	if !sameDefinition(current, old) {
+		return errors.New("任务已被其他进程修改，请重试")
+	}
+	if sameDefinition(old, next) {
+		return nil
+	}
+	if old.Command != next.Command {
+		action := b.object(b.object(def, "Actions"), "Item", 1)
+		b.put(action, "Path", next.Command)
+	}
+	a, c := old.Config, next.Config
+	if a.Autostart != c.Autostart || old.HasLogon != next.HasLogon {
+		s.setLogon(&b, def, c.Autostart)
+	}
+	if a.Description != c.Description {
+		b.put(b.object(def, "RegistrationInfo"), "Description", c.Description)
+	}
+	a.Autostart, a.Description = c.Autostart, c.Description
+	if !reflect.DeepEqual(a, c) {
+		data, err := config.Encode(c)
+		if err != nil {
+			return err
+		}
+		b.put(def, "Data", data)
+	}
+	return s.save(&b, def, next, taskUpdate)
+}
+
+func (s *Store) Start(name string) error {
+	var b batch
+	defer b.close()
+	reg := s.registered(&b, name)
+	t, _, err := s.inspect(&b, reg)
+	if err != nil {
+		return err
+	}
+	if !t.Active() {
+		b.call(reg, "Run", nil)
+	}
+	return b.err
+}
+
+func (s *Store) Stop(name string) error {
+	var b batch
+	defer b.close()
+	reg := s.registered(&b, name)
+	t, _, err := s.inspect(&b, reg)
+	if err != nil {
+		return err
+	}
+	if t.Active() {
+		b.call(reg, "Stop", 0)
+	}
+	return b.err
+}
+
+func (s *Store) Remove(name string) error {
+	var b batch
+	defer b.close()
+	reg := s.registered(&b, name)
+	t, _, err := s.inspect(&b, reg)
+	if err != nil {
+		return err
+	}
+	if t.Active() || (t.State != "Ready" && t.State != "Disabled") {
+		return errors.New("任务尚未停止，请先执行 stop")
+	}
+	b.call(s.folder, "DeleteTask", t.Name, 0)
+	return b.err
+}

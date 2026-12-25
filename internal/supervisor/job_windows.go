@@ -1,0 +1,138 @@
+package supervisor
+
+import (
+	"runtime"
+	"time"
+	"unsafe"
+
+	"github.com/amorphobia/backrun/internal/config"
+	"golang.org/x/sys/windows"
+)
+
+// WinBase.h: ProcThreadAttributeValue(ProcThreadAttributeJobList, FALSE, TRUE, FALSE).
+const procThreadAttributeJobList = 0x0002000D
+
+func runOnce(c config.Config) (uint32, *failure) {
+	var std streams
+	defer std.close()
+	if f := std.prepare(c); f != nil {
+		return 0, f
+	}
+
+	// No security attributes and no name: only this supervisor holds the
+	// Job handle. Task Scheduler terminating us also closes the last handle.
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return 0, &failure{eventJob, "CreateJobObjectW", err}
+	}
+	defer windows.CloseHandle(job)
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	// These x/sys wrappers accept a uintptr, so stack relocation while
+	// resolving the Windows procedure cannot update the buffer address.
+	var pin runtime.Pinner
+	pin.Pin(&limits)
+	_, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
+	pin.Unpin()
+	if err != nil {
+		return 0, &failure{eventJob, "SetInformationJobObject", err}
+	}
+
+	process, f := launch(c, std, job)
+	if f != nil {
+		return 0, f
+	}
+	defer windows.CloseHandle(process)
+	if _, err := windows.WaitForSingleObject(process, windows.INFINITE); err != nil {
+		return 0, &failure{eventProcess, "WaitForSingleObject", err}
+	}
+	var code uint32
+	if err := windows.GetExitCodeProcess(process, &code); err != nil {
+		return 0, &failure{eventProcess, "GetExitCodeProcess", err}
+	}
+	// A launcher may exit after handing off to a successor. A Job handle
+	// need not be signaled on natural completion, so query the live count.
+	for {
+		n, err := activeProcesses(job)
+		if err != nil {
+			return 0, &failure{eventJob, "QueryInformationJobObject", err}
+		}
+		if n == 0 {
+			return code, nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func launch(c config.Config, std streams, job windows.Handle) (windows.Handle, *failure) {
+	exe, err := windows.UTF16PtrFromString(c.Executable)
+	if err != nil {
+		return 0, &failure{eventConfig, "解析 Executable", err}
+	}
+	cmd := windows.ComposeCommandLine(append([]string{c.Executable}, c.Arguments...))
+	args, err := windows.UTF16PtrFromString(cmd)
+	if err != nil {
+		return 0, &failure{eventConfig, "解析 Arguments", err}
+	}
+	dir, err := windows.UTF16PtrFromString(c.Directory())
+	if err != nil {
+		return 0, &failure{eventConfig, "解析 WorkingDirectory", err}
+	}
+
+	attrs, err := windows.NewProcThreadAttributeList(2)
+	if err != nil {
+		return 0, &failure{eventProcess, "InitializeProcThreadAttributeList", err}
+	}
+	defer attrs.Delete()
+	if err := attrs.Update(procThreadAttributeJobList, unsafe.Pointer(&job), unsafe.Sizeof(job)); err != nil {
+		return 0, &failure{eventJob, "UpdateProcThreadAttribute(JOB_LIST)", err}
+	}
+	size := uintptr(len(std.handles)) * unsafe.Sizeof(std.in)
+	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&std.handles[0]), size); err != nil {
+		return 0, &failure{eventStream, "UpdateProcThreadAttribute(HANDLE_LIST)", err}
+	}
+	var si windows.StartupInfoEx
+	si.Cb = uint32(unsafe.Sizeof(si))
+	si.Flags = windows.STARTF_USESTDHANDLES
+	si.StdInput, si.StdOutput, si.StdErr = std.in, std.out, std.stderr
+	si.ProcThreadAttributeList = attrs.List()
+	var pi windows.ProcessInformation
+	const flags = windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_NO_WINDOW | windows.CREATE_SUSPENDED
+	if err := windows.CreateProcess(exe, args, nil, nil, true, flags, nil, dir, &si.StartupInfo, &pi); err != nil {
+		return 0, &failure{eventProcess, "CreateProcessW", err}
+	}
+	defer windows.CloseHandle(pi.Thread)
+
+	// Job assignment is part of CreateProcessW. Verify it before letting
+	// the only possible member of this new Job execute any user code.
+	n, err := activeProcesses(job)
+	if err == nil && n != 1 {
+		err = windows.ERROR_INVALID_STATE
+	}
+	if err != nil {
+		windows.TerminateProcess(pi.Process, 1)
+		windows.CloseHandle(pi.Process)
+		return 0, &failure{eventJob, "确认 Job 成员", err}
+	}
+	if _, err := windows.ResumeThread(pi.Thread); err != nil {
+		windows.TerminateProcess(pi.Process, 1)
+		windows.CloseHandle(pi.Process)
+		return 0, &failure{eventProcess, "ResumeThread", err}
+	}
+	return pi.Process, nil
+}
+
+func activeProcesses(job windows.Handle) (uint32, error) {
+	// JOBOBJECT_BASIC_ACCOUNTING_INFORMATION from winnt.h.
+	var info struct {
+		times                                 [4]int64
+		pageFaults, total, active, terminated uint32
+	}
+	var pin runtime.Pinner
+	pin.Pin(&info)
+	err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation,
+		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil)
+	pin.Unpin()
+	return info.active, err
+}

@@ -1,0 +1,206 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/scheduler"
+)
+
+func TestParseCommands(t *testing.T) {
+	const name = "测试 服务"
+	for _, tc := range []struct {
+		args []string
+		want Request
+	}{
+		{nil, Request{}},
+		{[]string{}, Request{}},
+		{[]string{"--help"}, Request{Help: true}},
+		{[]string{"-h"}, Request{Help: true}},
+		{[]string{"help"}, Request{Help: true}},
+		{[]string{"repair"}, Request{Command: "repair"}},
+		{[]string{"list"}, Request{Command: "list"}},
+		{[]string{"list", "--json"}, Request{Command: "list", JSON: true}},
+		{[]string{"list", "-j"}, Request{Command: "list", JSON: true}},
+		{[]string{"get", name}, Request{Command: "get", Name: name}},
+		{[]string{"get", name, "restart"}, Request{Command: "get", Name: name, Key: "restart"}},
+		{[]string{"set", name, "description", "  中文 & <  "}, Request{Command: "set", Name: name, Key: "description", Value: "  中文 & <  "}},
+		{[]string{"set", name, "description", ""}, Request{Command: "set", Name: name, Key: "description"}},
+		{[]string{"reset", name, "stderr"}, Request{Command: "reset", Name: name, Key: "stderr"}},
+	} {
+		got, err := Parse(tc.args)
+		if err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("Parse(%q) = %#v, %v, want %#v", tc.args, got, err, tc.want)
+		}
+	}
+	for _, command := range []string{"run", "start", "stop", "status", "restart", "remove"} {
+		r, err := Parse([]string{command, name})
+		if err != nil || r.Command != command || r.Name != name {
+			t.Errorf("%s: got %#v, %v", command, r, err)
+		}
+	}
+}
+
+func TestParseAdd(t *testing.T) {
+	const exe = `C:\测试 工具\app.exe`
+	for _, args := range [][]string{nil, {}, {""}, {"--help", "-h", "-j", "--json", "--", "", "  ", `x"y`, `a b\`, "&", "<", "中文"}} {
+		input := []string{"add", "服务 A", exe}
+		if args != nil {
+			input = append(input, "--")
+			input = append(input, args...)
+		}
+		got, err := Parse(input)
+		if err != nil || got.Command != "add" || got.Name != "服务 A" || got.JSON || got.Help ||
+			got.Config.Executable != exe || !slices.Equal(got.Config.Arguments, args) {
+			t.Errorf("Parse(%q) = %#v, %v", input, got, err)
+		}
+	}
+}
+
+func TestHelpForAllCommands(t *testing.T) {
+	root := HelpFor("")
+	for _, name := range []string{"add", "list", "status", "start", "stop", "restart", "get", "set", "reset", "remove", "repair", "help", "run"} {
+		t.Run(name, func(t *testing.T) {
+			for _, args := range [][]string{{name, "-h"}, {name, "--help"}, {"help", name}} {
+				r, err := Parse(args)
+				if err != nil || !r.Help || r.Command != name {
+					t.Fatalf("%q: %+v, %v", args, r, err)
+				}
+			}
+			text := HelpFor(name)
+			if text == root || !strings.Contains(text, "backrun "+name) || !strings.Contains(text, "-h, --help") {
+				t.Errorf("missing command help: %q", text)
+			}
+			if name != "run" && !strings.Contains(text, "示例") {
+				t.Error("missing example")
+			}
+		})
+	}
+	if !strings.Contains(root, "  help [<subcmd>]") || strings.Contains(root, "  run <name>") || !strings.Contains(HelpFor("list"), "-j, --json") {
+		t.Fatal("unexpected public command list or list options")
+	}
+}
+
+func TestHelpInvalidTopic(t *testing.T) {
+	for _, args := range [][]string{{"help", "unknown"}, {"help", ""}, {"help", "add", "extra"}} {
+		r, err := Parse(args)
+		if err == nil || r.Command != "help" || r.Help {
+			t.Errorf("expected error with help usage for %q, got %+v, %v", args, r, err)
+		}
+	}
+}
+
+func TestOptionAliases(t *testing.T) {
+	for _, c := range commands {
+		seen := map[string]bool{}
+		for _, opt := range c.flags() {
+			if len(opt.short) != 2 || opt.short[0] != '-' || !strings.HasPrefix(opt.long, "--") || len(opt.long) < 3 || seen[opt.long] || seen[opt.short] {
+				t.Fatalf("%s: missing or conflicting aliases %q, %q", c.name, opt.short, opt.long)
+			}
+			seen[opt.long], seen[opt.short] = true, true
+			var tail []string
+			if c.name == "add" && opt != helpOption {
+				if opt.metavar != "" {
+					value, err := (config.Config{}).Get(strings.TrimPrefix(opt.long, "--"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					tail = append(tail, value)
+				}
+				tail = append(tail, "demo", "app.exe")
+			}
+			a, e1 := Parse(append([]string{c.name, opt.short}, tail...))
+			b, e2 := Parse(append([]string{c.name, opt.long}, tail...))
+			if e1 != nil || e2 != nil || !reflect.DeepEqual(a, b) {
+				t.Fatalf("%s: aliases differ: %+v %v / %+v %v", c.name, a, e1, b, e2)
+			}
+		}
+	}
+	for _, args := range [][]string{{"list", "-j", "--help"}, {"list", "-h", "--json"}} {
+		if r, err := Parse(args); err != nil || !r.Help {
+			t.Fatalf("%v: %+v %v", args, r, err)
+		}
+	}
+	for _, args := range [][]string{{"bogus", "-h"}, {"remove", "-j"}, {"start", "--json"}, {"list", "-x"}, {"-h", "bad"}} {
+		if _, err := Parse(args); err == nil {
+			t.Errorf("accepted invalid options: %v", args)
+		}
+	}
+}
+
+func TestOptionLikeOperands(t *testing.T) {
+	for _, name := range []string{"-h", "--help", "--", "-worker"} {
+		for _, command := range []string{"run", "status", "remove", "get"} {
+			r, err := Parse([]string{command, "--", name})
+			if err != nil || r.Help || r.Name != name {
+				t.Fatalf("%s -- %s: %+v, %v", command, name, r, err)
+			}
+		}
+		r, err := Parse([]string{"set", "app", "description", name})
+		if err != nil || r.Help || r.Value != name {
+			t.Errorf("description %q: %+v, %v", name, r, err)
+		}
+	}
+}
+
+func TestParseInvalid(t *testing.T) {
+	for _, args := range [][]string{
+		{"unknown"}, {"--help", "x"}, {"repair", "x"}, {"list", "--all"}, {"list", "--json", "x"},
+		{"add"}, {"add", "x"}, {"add", "x", "--", "cmd"}, {"add", "x", "app.exe", "arg"},
+		{"add", "x", ""}, {"add", "../x", "app.exe"}, {"add", "x", "app.exe", "--", "\x00"},
+		{"get"}, {"get", ""}, {"get", "../x"}, {"get", "x", ""}, {"get", "x", "restart", "extra"},
+		{"set", "x", "stdout"}, {"reset", "x"}, {"reset", "x", "stderr", "path"},
+		{"get", "x", "unknown"}, {"set", "x", "args", "arg"}, {"reset", "x", "unknown"},
+		{"set", "x", "restart-delay", "0s"}, {"set", "x", "autostart", "yes"},
+		{"run"}, {"stop", ""}, {"restart", "x", "y"}, {"status", " x"}, {"remove", `a\b`},
+	} {
+		if _, err := Parse(args); err == nil {
+			t.Errorf("accepted invalid args %q", args)
+		}
+	}
+}
+
+func TestListJSON(t *testing.T) {
+	for _, tasks := range [][]scheduler.Task{nil, {}} {
+		var out bytes.Buffer
+		if err := list(&out, tasks, true); err != nil || string(bytes.TrimSpace(out.Bytes())) != "[]" {
+			t.Fatalf("empty list = %q, %v", out.String(), err)
+		}
+	}
+	code := uint32(0x80070002)
+	tasks := []scheduler.Task{
+		{Name: "测试 & A", State: "Ready", Config: config.Config{Arguments: []string{"private"}}},
+		{Name: "B", State: "Running", Config: config.Config{Autostart: true}, LastRun: "2026-12-24 10:00:00", LastResult: &code},
+	}
+	var out bytes.Buffer
+	if err := list(&out, tasks, true); err != nil {
+		t.Fatal(err)
+	}
+	var got []map[string]any
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatalf("expected only JSON on stdout, got %q: %v", out.String(), err)
+	}
+	want := []map[string]any{
+		{"name": "测试 & A", "state": "Ready", "autostart": false, "lastResult": nil},
+		{"name": "B", "state": "Running", "autostart": true, "lastRun": "2026-12-24 10:00:00", "lastResult": float64(code)},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("list = %#v, want %#v", got, want)
+	}
+}
+
+func TestListJSONPropagatesWriteError(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	r.Close()
+	if err := list(w, nil, true); !errors.Is(err, io.ErrClosedPipe) {
+		t.Fatalf("closed pipe returned %v", err)
+	}
+}

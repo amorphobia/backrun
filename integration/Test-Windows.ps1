@@ -1,0 +1,559 @@
+#requires -Version 7.2
+# Explicit opt-in only. Use a non-elevated interactive account and the real CLI.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string] $Exe,
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13'),
+    [ValidateRange(3, 1000)] [int] $Cycles = 6,
+    [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
+)
+
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version 3
+
+function Assert-Result([bool] $Success, [string] $Message) {
+    if (-not $Success) { throw $Message }
+}
+
+function Wait-Result([scriptblock] $Condition, [string] $Message, [int] $Seconds = 15) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        if (& $Condition) { return }
+        Start-Sleep -Milliseconds 80
+    } while ($timer.Elapsed.TotalSeconds -lt $Seconds)
+    throw "Timed out waiting for $Message"
+}
+
+# Explicitly wait and inspect each exit code. ArgumentList preserves the
+# Windows argv boundary even when the invoking shell would drop empty strings.
+function Invoke-CLI([string[]] $Argv, [switch] $Fail, [string] $Program = $runner) {
+    $info = [Diagnostics.ProcessStartInfo]::new($Program)
+    $info.UseShellExecute = $false
+    $info.WorkingDirectory = $scratch
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.StandardOutputEncoding = $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+    foreach ($arg in $Argv) { $info.ArgumentList.Add($arg) }
+    $proc = [Diagnostics.Process]::Start($info)
+    try {
+        $output = $proc.StandardOutput.ReadToEndAsync()
+        $diagnostic = $proc.StandardError.ReadToEndAsync()
+        if (-not $proc.WaitForExit(30000)) {
+            $proc.Kill()
+            throw "Timed out invoking $Argv"
+        }
+        $text = $output.Result.Trim()
+        $err = $diagnostic.Result.Trim()
+        if ($Fail) {
+            Assert-Result ($proc.ExitCode -ne 0 -and $err.Length -gt 0) "Expected a nonzero exit and stderr for $Argv"
+        } else {
+            Assert-Result ($proc.ExitCode -eq 0) "Exit $($proc.ExitCode) for $Argv | $err"
+        }
+        return $text
+    } finally {
+        $proc.Dispose()
+    }
+}
+
+function Test-Principal([string] $UserId) {
+    if ($UserId -like 'S-1-*') { return $UserId -eq $sid }
+    return [Security.Principal.NTAccount]::new($UserId).Translate([Security.Principal.SecurityIdentifier]).Value -eq $sid
+}
+
+function Get-Task([string] $Name) {
+    return $scheduler.GetFolder('\Backrun').GetTask($Name)
+}
+
+function Confirm-TestTask([string] $Name) {
+    $task = Get-Task $Name
+    $def = $task.Definition
+    $action = $def.Actions.Item(1)
+    $safe = $Name.StartsWith("$prefix ") -and $task.Path -eq "\Backrun\$Name" -and
+        $def.RegistrationInfo.Source -ceq 'Backrun' -and (Test-Principal $def.Principal.UserId) -and
+        $def.Actions.Count -eq 1 -and $action.Type -eq 0 -and $action.Path -in @($original, $moved) -and
+        $action.Arguments -eq ('run "{0}"' -f $Name)
+    Assert-Result $safe "Unrecognized task. Refusing to manage $Name"
+    return $task
+}
+
+function New-Demo([string] $Name, [int] $Code = 0, [string] $Hold = '0s', [string[]] $Extra = @()) {
+    $arguments = @('add', $Name, $helper, '--', (Join-Path $scratch $Name), "$Code", $Hold) + $Extra
+    # Register first for cleanup in case add fails during its read-back.
+    $pending.Add($Name)
+    $null = Invoke-CLI $arguments
+    $task = Confirm-TestTask $Name
+    Assert-Result ($task.Definition.Actions.Item(1).Path -eq $runner) "Wrong supervisor path for $Name"
+}
+
+function Remove-Demo([string] $Name) {
+    $null = Confirm-TestTask $Name
+    $null = Invoke-CLI @('remove', $Name)
+    $null = $pending.Remove($Name)
+    $null = Invoke-CLI @('status', $Name) -Fail
+}
+
+function Get-Observations([string] $Name, [string] $Kind = 'start') {
+    Get-ChildItem -LiteralPath $scratch -Filter "$Name.$Kind-*.json" |
+        ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding utf8 | ConvertFrom-Json } |
+        Sort-Object Millis
+}
+
+function Wait-Observation([string] $Name, [int] $Count = 1, [string] $Kind = 'start') {
+    try {
+        Wait-Result { @(Get-Observations $Name $Kind).Count -ge $Count } "$Name $Kind #$Count"
+    } catch {
+        $task = Get-Task $Name
+        throw "$_ (state $($task.State), last result $($task.LastTaskResult))"
+    }
+    return @(Get-Observations $Name $Kind)[$Count-1]
+}
+
+function Wait-Ready([string] $Name, [long] $Code = 0) {
+    Wait-Result {
+        $task = Get-Task $Name
+        $task.State -eq 3 -and ($task.LastTaskResult -band 0xffffffffL) -eq $Code
+    } "$Name Ready with result $Code"
+}
+
+function Test-Alive([int] $ProcessID) {
+    return $null -ne (Get-Process -Id $ProcessID -ErrorAction SilentlyContinue)
+}
+
+function Test-T03([string] $Name) {
+    New-Demo $Name
+    $before = (Get-Task $Name).Xml
+    $def = (Get-Task $Name).Definition
+    Assert-Result ($def.Principal.LogonType -eq 3 -and $def.Principal.RunLevel -eq 0 -and $def.Triggers.Count -eq 0 -and
+        $def.Settings.MultipleInstances -eq 2 -and $def.Settings.ExecutionTimeLimit -eq 'PT0S' -and
+        $def.Settings.RestartCount -eq 0) 'Unexpected principal, triggers, runtime limit or scheduler restart policy'
+    $null = Invoke-CLI @('add', $Name.ToLowerInvariant(), $helper, '--', 'different') -Fail
+    Assert-Result ((Get-Task $Name).Xml -ceq $before) 'Duplicate add modified the existing definition'
+    $listed = @(Invoke-CLI @('list', '--json') | ConvertFrom-Json | Where-Object name -eq $Name)
+    Assert-Result ($listed.Count -eq 1) 'Missing task in list --json'
+    Assert-Result ((Invoke-CLI @('list', '-j')) -ceq (Invoke-CLI @('list', '--json'))) 'JSON aliases differ'
+    Assert-Result ((Invoke-CLI @('get', $Name)) -ceq '') 'Fresh task has non-default settings'
+    Assert-Result ((Invoke-CLI @('get', $Name, 'restart')) -ceq 'never') 'Missing single-key default'
+    $null = Invoke-CLI @('set', $Name, 'restart-delay', '5000ms')
+    $null = Invoke-CLI @('set', $Name, 'working-directory', (Split-Path $helper))
+    $null = Invoke-CLI @('set', $Name, 'restart', 'on-failure')
+    $null = Invoke-CLI @('set', $Name, 'description', '本地 服务')
+    $before = (Get-Task $Name).Xml
+    Assert-Result ((Invoke-CLI @('get', $Name)) -ceq "description`t本地 服务`nrestart`ton-failure") 'Unexpected non-default settings'
+    Assert-Result ((Invoke-CLI @('get', $Name, 'restart-delay')) -ceq '5000ms') 'Single-key query changed the saved duration'
+    Assert-Result ((Get-Task $Name).Xml -ceq $before) 'Reading settings modified the task'
+    $null = Invoke-CLI @('reset', $Name, 'description')
+    $null = Invoke-CLI @('set', $Name, 'restart', 'never')
+    Assert-Result ((Invoke-CLI @('get', $Name)) -ceq '') 'Reset or explicit defaults still listed'
+    Remove-Demo $Name
+    $null = Invoke-CLI @('get', $Name) -Fail
+
+    # A disabled, triggerless task of our own, deliberately outside the Backrun format.
+    $def = $scheduler.NewTask(0)
+    $def.RegistrationInfo.Source = $prefix
+    $def.Principal.UserId = $sid
+    $def.Principal.LogonType = 3
+    $def.Settings.Enabled = $false
+    $def.Actions.Create(0).Path = $helper
+    $folder = $scheduler.GetFolder('\Backrun')
+    $foreign = $folder.RegisterTaskDefinition($Name, $def, 2, $sid, $null, 3, $null)
+    try {
+        $before = $foreign.Xml
+        $null = Invoke-CLI @('add', $Name, $helper) -Fail
+        $null = Invoke-CLI @('remove', $Name) -Fail
+        $listed = @(Invoke-CLI @('list', '--json') | ConvertFrom-Json | Where-Object name -eq $Name)
+        Assert-Result ($listed.Count -eq 0 -and (Get-Task $Name).Xml -ceq $before) 'Foreign task listed or modified'
+    } finally {
+        $current = (Get-Task $Name).Definition
+        Assert-Result ($current.RegistrationInfo.Source -ceq $prefix -and (Test-Principal $current.Principal.UserId) -and
+            $current.Actions.Item(1).Path -eq $helper) 'Refusing to delete an unrecognized fixture'
+        $folder.DeleteTask($Name, 0)
+    }
+}
+
+function Test-T04([string] $Name) {
+    $extra = @('', 'two words', 'a"b', 'end\', 'with space\', '&', '<', '中文', '--arg', '-h', '--help', '-j', '--json')
+    New-Demo $Name -Extra $extra
+    $null = Invoke-CLI @('set', $Name, 'description', '说明 & <demo>')
+    $data = [xml](Get-Task $Name).Definition.Data
+    $items = @($data.GetElementsByTagName('Arg', 'urn:backrun:task') | ForEach-Object { $_.InnerText })
+    $expected = @((Join-Path $scratch $Name), '0', '0s') + $extra
+    Assert-Result ((ConvertTo-Json -InputObject $items) -ceq (ConvertTo-Json -InputObject $expected)) 'Data/Arg did not round-trip'
+    # Exercise export and re-registration via COM. Manual MMC edits need a desktop check.
+    $export = (Get-Task $Name).Xml
+    Remove-Demo $Name
+    $pending.Add($Name)
+    $null = $scheduler.GetFolder('\Backrun').RegisterTask($Name, $export, 2, $sid, $null, 3, $null)
+    $null = Confirm-TestTask $Name
+    Assert-Result ((Invoke-CLI @('get', $Name, 'description')) -ceq '说明 & <demo>') 'Failed to read back description'
+    $null = Invoke-CLI @('start', $Name)
+    $seen = Wait-Observation $Name
+    Wait-Ready $Name
+    Assert-Result ((ConvertTo-Json -InputObject $seen.Arguments) -ceq (ConvertTo-Json -InputObject $extra)) 'Child received different arguments'
+    Assert-Result ($seen.Directory -eq (Split-Path $helper)) 'Unexpected default working directory'
+    Remove-Demo $Name
+}
+
+function Test-T05([string] $Name) {
+    New-Demo $Name -Hold '45s'
+    $null = Invoke-CLI @('set', $Name, 'autostart', 'true')
+    $def = (Get-Task $Name).Definition
+    $trigger = $def.Triggers.Item(1)
+    Assert-Result ($def.Triggers.Count -eq 1 -and $trigger.Type -eq 9 -and $trigger.Enabled -and
+        (Test-Principal $trigger.UserId)) 'Unexpected logon trigger'
+    Assert-Result ((Invoke-CLI @('get', $Name)) -ceq "autostart`ttrue") 'Missing login trigger in get'
+    $null = Invoke-CLI @('reset', $Name, 'autostart')
+    $def = (Get-Task $Name).Definition
+    Assert-Result ($def.Triggers.Count -eq 0 -and $def.Settings.Enabled) 'Disabling autostart disabled manual start'
+    $null = Invoke-CLI @('stop', $Name)
+    $null = Invoke-CLI @('start', $Name)
+    $first = Wait-Observation $Name 1 child
+    $null = Invoke-CLI @('start', $Name)
+    $null = Invoke-CLI @('remove', $Name) -Fail
+    $null = Invoke-CLI @('set', $Name, 'working-directory', '.')
+    Assert-Result ((Test-Alive $first.PID) -and @(Get-Observations $Name).Count -eq 1 -and
+        (Get-Task $Name).GetInstances(0).Count -eq 1) 'Repeated start or update disrupted the active task'
+    $null = Invoke-CLI @('restart', $Name)
+    $second = Wait-Observation $Name 2 child
+    Assert-Result (-not (Test-Alive $first.PID) -and $second.Directory -eq $scratch) 'Restart left old process or ignored updated directory'
+    $null = Invoke-CLI @('stop', $Name)
+    $null = Invoke-CLI @('stop', $Name)
+    Wait-Result { -not (Test-Alive $second.PID) } 'second child exit'
+    $null = Invoke-CLI @('restart', $Name)
+    $null = Wait-Observation $Name 3 child
+    $null = Invoke-CLI @('stop', $Name)
+    Remove-Demo $Name
+}
+
+function Test-T06([string] $Name) {
+    New-Demo $Name 23 '8s'
+    $null = Invoke-CLI @('start', $Name)
+    $child = Wait-Observation $Name 1 child
+    while ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -lt $child.Millis + 7850) {
+        Assert-Result ((Get-Task $Name).State -eq 4 -and (Test-Alive $child.PID)) 'Handoff ended too soon'
+        Start-Sleep -Milliseconds 200
+    }
+    $done = Wait-Observation $Name 1 done
+    Assert-Result ($done.Millis -ge $child.Millis + 7950) 'Successor ran for less than 8s'
+    Wait-Ready $Name 23
+    $status = Invoke-CLI @('status', $Name.ToLowerInvariant())
+    Assert-Result ($status -match 'Ready' -and $status -match '23 \(0x00000017\)' -and $status -match '\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}') "Wrong CLI status: $status"
+    Remove-Demo $Name
+}
+
+function Test-T07([string] $Name) {
+    New-Demo $Name 23 '45s'
+    $null = Invoke-CLI @('start', $Name)
+    $first = Wait-Observation $Name 1 child
+    $null = Invoke-CLI @('stop', $Name)
+    Wait-Result { -not (Test-Alive $first.PID) } 'child exit on stop'
+
+    $null = Invoke-CLI @('start', $Name)
+    $root = Wait-Observation $Name 2
+    $second = Wait-Observation $Name 2 child
+    $null = Confirm-TestTask $Name
+    $supervisor = Get-Process -Id $root.Parent
+    try {
+        # Pin the process handle before checking its unique image path and creation time.
+        $null = $supervisor.Handle
+        Assert-Result ($supervisor.Path -eq $runner -and
+            ([DateTimeOffset]$supervisor.StartTime).ToUnixTimeMilliseconds() -le $root.Millis) 'Refusing to terminate unknown supervisor'
+        $supervisor.Kill()
+    } finally {
+        $supervisor.Dispose()
+    }
+    Wait-Result { -not (Test-Alive $second.PID) -and (Get-Task $Name).State -eq 3 } 'child exit on supervisor termination'
+    Remove-Demo $Name
+}
+
+function Test-T08([string] $Base) {
+    foreach ($policy in 'never', 'on-failure', 'always') {
+        foreach ($code in 0, 23) {
+            $name = "$Base $policy $code"
+            $handoff = $policy -eq 'on-failure' -and $code -eq 23
+            $stress = $policy -eq 'always' -and $code -eq 0
+            $hold = if ($handoff) { '1400ms' } else { '0s' }
+            # Also exercise a timer longer than a cold CLI launch. With a
+            # one-second timer, another round may start before Stop reaches COM.
+            $seconds = if ($policy -eq 'always' -and $code -eq 23) { 5 } else { 1 }
+            New-Demo $name $code $hold
+            $null = Invoke-CLI @('set', $name, 'restart', $policy)
+            $null = Invoke-CLI @('set', $name, 'restart-delay', "${seconds}s")
+            $null = Invoke-CLI @('start', $name)
+            $first = Wait-Observation $name
+            if ($policy -eq 'never' -or ($policy -eq 'on-failure' -and $code -eq 0)) {
+                Wait-Ready $name $code
+                Assert-Result (@(Get-Observations $name).Count -eq 1) "Unexpected restart for $name"
+            } else {
+                $previous = if ($handoff) { Wait-Observation $name 1 done } else { $first }
+                $count = if ($stress) { $Cycles } else { 2 }
+                $handles = @()
+                for ($i = 2; $i -le $count; $i++) {
+                    $current = Wait-Observation $name $i
+                    Assert-Result ($current.Parent -eq $first.Parent -and $current.Millis -ge $previous.Millis + ($seconds * 1000 - 50)) "Early or duplicate restart for $name"
+                    $previous = $current
+                    Wait-Result { -not (Test-Alive $current.PID) } 'starter exit'
+                    $handles += (Get-Process -Id $first.Parent).HandleCount
+                }
+                if ($stress) {
+                    Write-Host "Supervisor handles across rounds: $handles"
+                    Assert-Result ($handles[-1] -le $handles[0] + 8) 'Supervisor handle growth'
+                }
+                # During handoff this kills the child. For the other cases the
+                # supervisor is waiting for the restart timer with an empty Job.
+                $requestTime = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                $null = Invoke-CLI @('stop', $name)
+                $stopped = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+                $before = @(Get-Observations $name)
+                Write-Host "$policy/$code stop after $($requestTime - $current.Millis)ms, completed in $($stopped - $requestTime)ms, launches $($before.Count) / $count"
+                Assert-Result (-not (Test-Alive $first.Parent)) 'Old supervisor still running when stop returned'
+                if ($requestTime - $current.Millis -lt 500) {
+                    Assert-Result ($before.Count -eq $count) 'Extra launch while stop was being processed'
+                }
+                if ($seconds -gt 1) {
+                    Assert-Result ($before.Count -eq $count -and $stopped -lt $current.Millis + $seconds * 1000) 'Stop did not interrupt the long restart delay'
+                }
+                $count = $before.Count
+                if ($stress) {
+                    $null = Invoke-CLI @('start', $name)
+                    $again = Wait-Observation $name ($count + 1)
+                    Assert-Result ($again.Parent -ne $first.Parent) 'Unexpected launch by the old supervisor'
+                    $elapsed = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() - $again.Millis
+                    $null = Invoke-CLI @('stop', $name)
+                    $newRounds = @(Get-Observations $name | Select-Object -Skip $count)
+                    if ($elapsed -lt 500) {
+                        Assert-Result ($newRounds.Count -eq 1) 'Extra launch on fast stop-start-stop'
+                    }
+                    Assert-Result (-not (Test-Alive $again.Parent) -and @($newRounds | Where-Object Parent -ne $again.Parent).Count -eq 0) 'Overlapping supervisors'
+                    $count += $newRounds.Count
+                }
+                Start-Sleep -Milliseconds ($seconds * 1000 + 300)
+                $actual = @(Get-Observations $name)
+                $state = (Get-Task $name).State
+                Assert-Result ($state -eq 3 -and $actual.Count -eq $count) "Restart after manual stop for $name, state $state, expected $count, got $($actual.Count), supervisor PIDs $($actual.Parent)"
+            }
+            Remove-Demo $name
+        }
+    }
+}
+
+function Test-T09([string] $Name) {
+    New-Demo $Name
+    $outFile = Join-Path $scratch 'out.bin'
+    $errFile = Join-Path $scratch 'err.bin'
+    $inFile = Join-Path $scratch 'in.bin'
+    [IO.File]::WriteAllBytes($inFile, [byte[]](0, 255, 1))
+    $null = Invoke-CLI @('start', $Name)
+    $first = Wait-Observation $Name
+    Wait-Ready $Name
+    Assert-Result ($first.Input -eq '' -and @(Get-ChildItem -LiteralPath (Split-Path $helper)).Count -eq 1) 'Default I/O not connected to NUL'
+    [IO.File]::WriteAllBytes($outFile, [byte[]](1, 2))
+    $null = Invoke-CLI @('set', $Name, 'stdout', 'out.bin')
+    $null = Invoke-CLI @('start', $Name)
+    $null = Wait-Observation $Name 2
+    Wait-Ready $Name
+    Assert-Result ([Convert]::ToHexString([IO.File]::ReadAllBytes($outFile)) -eq '0102FF4F000A') 'stdout append failed'
+    $null = Invoke-CLI @('set', $Name, 'stderr', 'err.bin')
+    $null = Invoke-CLI @('set', $Name, 'stdin', 'in.bin')
+    Assert-Result ((Invoke-CLI @('get', $Name)) -ceq "stdin`t$inFile`nstdout`t$outFile`nstderr`t$errFile") 'Unexpected stream settings'
+    $null = Invoke-CLI @('start', $Name)
+    $third = Wait-Observation $Name 3
+    Wait-Ready $Name
+    Assert-Result ($third.Input -ceq 'AP8B' -and [Convert]::ToHexString([IO.File]::ReadAllBytes($errFile)) -eq 'FE45000A') 'Separate I/O failed'
+    $null = Invoke-CLI @('set', $Name, 'stderr', 'out.bin')
+    $null = Invoke-CLI @('start', $Name)
+    $null = Wait-Observation $Name 4
+    Wait-Ready $Name
+    $null = Invoke-CLI @('reset', $Name, 'stdout')
+    Remove-Demo $Name
+    Assert-Result ([Convert]::ToHexString([IO.File]::ReadAllBytes($outFile)) -eq '0102FF4F000AFF4F000AFF4F000AFE45000A') 'Merged stream or file retention failed'
+    Assert-Result ((Test-Path -LiteralPath $inFile) -and (Test-Path -LiteralPath $errFile)) 'Removal deleted a user file'
+}
+
+function Test-T10([string] $Name) {
+    New-Demo $Name -Extra @('must-not-be-logged')
+    $locked = Join-Path $scratch 'locked.bin'
+    $null = Invoke-CLI @('set', $Name, 'stdout', $locked)
+    $null = Invoke-CLI @('set', $Name, 'restart', 'always')
+    $since = Get-Date
+    $lock = [IO.File]::Open($locked, 'Create', 'Write', 'None')
+    try {
+        $null = Invoke-CLI @('start', $Name)
+        Wait-Ready $Name (0xe0000000L + 104)
+        Assert-Result (@(Get-Observations $Name).Count -eq 0) 'Target launched with an inaccessible output path'
+    } finally {
+        $lock.Dispose()
+    }
+    Remove-Demo $Name
+    try {
+        $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 104; StartTime = $since } -ErrorAction Stop |
+            Where-Object { $_.ProviderName -eq 'Backrun' -and $_.Properties[0].Value.Contains($Name) })
+    } catch {
+        Write-Warning "T10 event verification unavailable: $_"
+        return
+    }
+    if ($events.Count -eq 0) {
+        Write-Warning 'T10 event not observed. Check Application log policy.'
+        return
+    }
+    $message = $events[0].Properties[0].Value
+    Assert-Result ($message -notlike '*must-not-be-logged*' -and $message -match 'stdout.*Win32 32\b') 'Missing error code or arguments leaked into event'
+    Write-Host "Application event 104: $message"
+}
+
+function Invoke-IsolatedRepair([string] $Name, [string] $Program) {
+    $null = Confirm-TestTask $Name
+    Assert-Result ($scheduler.GetFolder('\Backrun').GetTasks(1).Count -eq 1) 'Repair aborted. Task folder contents changed.'
+    $null = Invoke-CLI @('repair') -Program $Program
+}
+
+function Test-T11([string] $Name) {
+    New-Demo $Name -Extra @('a b', '中文')
+    $report = Join-Path $scratch 'repair.bin'
+    [IO.File]::WriteAllBytes($report, [byte[]](42))
+    $null = Invoke-CLI @('set', $Name, 'stdout', $report)
+    $before = (Get-Task $Name).Definition.Data
+    # Repair scans the entire namespace. Never run it alongside unrelated tasks.
+    if ($scheduler.GetFolder('\Backrun').GetTasks(1).Count -ne 1) {
+        Remove-Demo $Name
+        Write-Warning 'SKIP T11. Other tasks are present in \Backrun.'
+        return
+    }
+    Copy-Item -LiteralPath $original -Destination $moved
+    Invoke-IsolatedRepair $Name $moved
+    Assert-Result ((Get-Task $Name).Definition.Actions.Item(1).Path -eq $original) 'Repair replaced a valid supervisor path'
+    Rename-Item -LiteralPath $original -NewName '旧副本.exe'
+    $script:runner = $moved
+    Invoke-IsolatedRepair $Name $runner
+    $after = Confirm-TestTask $Name
+    Assert-Result ($after.Definition.Actions.Item(1).Path -eq $runner -and $after.Definition.Data -ceq $before) 'Repair changed config or failed to update path'
+    $xml = $after.Xml
+    Invoke-IsolatedRepair $Name $runner
+    Assert-Result ((Get-Task $Name).Xml -ceq $xml) 'Second repair modified XML'
+    $null = Invoke-CLI @('start', $Name)
+    $null = Wait-Observation $Name
+    Wait-Ready $Name
+    Remove-Demo $Name
+    Assert-Result ([Convert]::ToHexString([IO.File]::ReadAllBytes($report)) -eq '2AFF4F000A') 'Repair changed user file or stream configuration'
+}
+
+# Explicit desktop observation only. No system settings or logon changes.
+function Test-T12([string] $Name) {
+    New-Demo $Name 0 '5s'
+    $null = Invoke-CLI @('set', $Name, 'restart', 'always')
+    $null = Invoke-CLI @('set', $Name, 'restart-delay', '1s')
+    $null = Invoke-CLI @('start', $Name)
+    $first = Wait-Observation $Name
+    Write-Host "Open and close the no-argument GUI during the next $DesktopSeconds seconds. Supervisor PID $($first.Parent)."
+    Start-Sleep -Seconds $DesktopSeconds
+    $seen = @(Get-Observations $Name)
+    Assert-Result ($seen.Count -ge 2 -and $seen[-1].Parent -eq $first.Parent -and (Get-Task $Name).State -eq 4) 'Supervisor did not survive the desktop check'
+    Write-Host "Same supervisor PID $($first.Parent) after $($seen.Count) launches."
+    $null = Invoke-CLI @('stop', $Name)
+    Remove-Demo $Name
+}
+
+function Test-T13([string] $Base) {
+    $description = '中文 说明 & <demo>=1'
+    $inFile = Join-Path $scratch 'add-in.bin'
+    $outFile = Join-Path $scratch 'add-out.bin'
+    $errFile = Join-Path $scratch 'add-err.bin'
+    [IO.File]::WriteAllBytes($inFile, [byte[]](0, 255, 1))
+    $long = @("--description=$description", '--autostart', '--working-directory', '.',
+        '--stdin', 'add-in.bin', '--stdout', 'add-out.bin', '--stderr', 'add-err.bin',
+        '--restart=on-failure', '--restart-delay', '750ms')
+    $short = @('-d', $description, '-a', '-w', '.', '-i', 'add-in.bin', '-o', 'add-out.bin',
+        '-e', 'add-err.bin', '-r', 'on-failure', '-t', '750ms')
+    $expected = @("description`t$description", "autostart`ttrue", "working-directory`t$scratch",
+        "stdin`t$inFile", "stdout`t$outFile", "stderr`t$errFile", "restart`ton-failure", "restart-delay`t750ms") -join "`n"
+    $extra = @('-d', 'target value', '--autostart', '--restart=always', '--', '--help', '')
+    foreach ($position in 'after', 'before', 'between') {
+        $name = "$Base $position"
+        $pending.Add($name)
+        if ($position -eq 'after') {
+            # A successful add with the same name below confirms no partial task was registered.
+            $null = Invoke-CLI @('add', $name, $helper, '-a', '--restart-delay=0s') -Fail
+            $null = Invoke-CLI @('add', $name, $helper, '-r', 'always', '--restart=never') -Fail
+        }
+        $arguments = switch ($position) {
+            'after'   { @('add', $name, $helper) + $long }
+            'before'  { @('add') + $short + @($name, $helper) }
+            'between' { @('add', $name) + $long + @($helper) }
+        }
+        $null = Invoke-CLI ($arguments + @('--', (Join-Path $scratch $name), '0', '0s') + $extra)
+        $task = Confirm-TestTask $name
+        Assert-Result ((Invoke-CLI @('get', $name)) -ceq $expected) "Unexpected settings for $position"
+        $triggers = $task.Definition.Triggers
+        Assert-Result ($triggers.Count -eq 1 -and $triggers.Item(1).Type -eq 9 -and $triggers.Item(1).Enabled -and
+            (Test-Principal $triggers.Item(1).UserId)) "Incorrect logon trigger for $position"
+        Assert-Result ($task.State -eq 3 -and @(Get-Observations $name).Count -eq 0) "add started $name"
+        if ($position -eq 'after') {
+            $null = Invoke-CLI @('start', $name)
+            $seen = Wait-Observation $name
+            Wait-Ready $name
+            Assert-Result ((ConvertTo-Json -InputObject $seen.Arguments) -ceq (ConvertTo-Json -InputObject $extra)) 'Target options changed'
+            Assert-Result ($seen.Directory -eq $scratch -and $seen.Input -ceq 'AP8B' -and
+                [Convert]::ToHexString([IO.File]::ReadAllBytes($outFile)) -eq 'FF4F000A' -and
+                [Convert]::ToHexString([IO.File]::ReadAllBytes($errFile)) -eq 'FE45000A') 'add directory or I/O settings not applied'
+        }
+        Remove-Demo $name
+    }
+}
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$sid = $identity.User.Value
+$principal = [Security.Principal.WindowsPrincipal]::new($identity)
+Assert-Result (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) 'Run from a non-elevated terminal'
+$scheduler = New-Object -ComObject Schedule.Service
+$scheduler.Connect()
+$id = [guid]::NewGuid().ToString('N')
+$prefix = "Backrun 验收 $id"
+$scratch = Join-Path ([IO.Path]::GetTempPath()) $prefix
+$original = Join-Path $scratch '监管 程序.exe'
+$runner = $original
+$moved = Join-Path $scratch '已移动.exe'
+$helper = Join-Path $scratch 'target\demo.exe'
+$pending = [Collections.Generic.List[string]]::new()
+$null = New-Item -ItemType Directory -Path $scratch
+Write-Host "Windows $([Environment]::OSVersion.Version), PowerShell $($PSVersionTable.PSVersion), non-elevated, $prefix"
+try {
+    Copy-Item -LiteralPath $Exe -Destination $original
+    $null = New-Item -ItemType Directory -Path (Split-Path $helper)
+    & go -C $PSScriptRoot build -o $helper ./helper
+    Assert-Result ($LASTEXITCODE -eq 0) 'Could not build the demo target'
+    foreach ($case in $Cases | Select-Object -Unique | Sort-Object) {
+        Write-Host "Running $case"
+        & "Test-$case" "$prefix $case"
+        Write-Host "Finished $case"
+    }
+} finally {
+    # Even after CLI failures, remove only this run's exact source, principal,
+    # action, path and task name. Never remove the shared Backrun folder.
+    foreach ($name in $pending.ToArray()) {
+        try {
+            $task = Confirm-TestTask $name
+        } catch {
+            if ($_.Exception.GetBaseException().HResult -in 0x80070002, 0x80070003) { continue }
+            throw
+        }
+        if ($task.State -in 2, 4) {
+            $task.Stop(0)
+            Wait-Result { (Get-Task $name).State -notin 2, 4 } "cleanup of $name"
+        }
+        $null = Confirm-TestTask $name
+        $scheduler.GetFolder('\Backrun').DeleteTask($name, 0)
+    }
+    $resolved = (Resolve-Path -LiteralPath $scratch).ProviderPath
+    Assert-Result ($resolved -eq (Join-Path ([IO.Path]::GetTempPath()) $prefix)) 'Unexpected scratch path'
+    Assert-Result (-not ((Get-Item -LiteralPath $resolved).Attributes -band [IO.FileAttributes]::ReparsePoint)) 'Refusing to clean a redirected path'
+    # The OS or a scanner can retain a newly stopped image briefly.
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        try {
+            if (Test-Path -LiteralPath $resolved) { Remove-Item -LiteralPath $resolved -Recurse -Force }
+            break
+        } catch {
+            if ($attempt -eq 19) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
