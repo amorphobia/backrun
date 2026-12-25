@@ -29,6 +29,10 @@ func TestParseCommands(t *testing.T) {
 		{[]string{"list"}, Request{Command: "list"}},
 		{[]string{"list", "--json"}, Request{Command: "list", JSON: true}},
 		{[]string{"list", "-j"}, Request{Command: "list", JSON: true}},
+		{[]string{"info", name}, Request{Command: "info", Name: name}},
+		{[]string{"info", "-j", name}, Request{Command: "info", Name: name, JSON: true}},
+		{[]string{"info", "--json", name}, Request{Command: "info", Name: name, JSON: true}},
+		{[]string{"info", "-j", "--", "--help"}, Request{Command: "info", Name: "--help", JSON: true}},
 		{[]string{"get", name}, Request{Command: "get", Name: name}},
 		{[]string{"get", name, "restart"}, Request{Command: "get", Name: name, Key: "restart"}},
 		{[]string{"set", name, "description", "  中文 & <  "}, Request{Command: "set", Name: name, Key: "description", Value: "  中文 & <  "}},
@@ -66,7 +70,7 @@ func TestParseAdd(t *testing.T) {
 
 func TestHelpForAllCommands(t *testing.T) {
 	root := HelpFor("")
-	for _, name := range []string{"add", "list", "status", "start", "stop", "restart", "get", "set", "reset", "remove", "repair", "help", "run"} {
+	for _, name := range []string{"add", "list", "info", "status", "start", "stop", "restart", "get", "set", "reset", "remove", "repair", "help", "run"} {
 		t.Run(name, func(t *testing.T) {
 			for _, args := range [][]string{{name, "-h"}, {name, "--help"}, {"help", name}} {
 				r, err := Parse(args)
@@ -85,6 +89,10 @@ func TestHelpForAllCommands(t *testing.T) {
 	}
 	if !strings.Contains(root, "  help [<subcmd>]") || strings.Contains(root, "  run <name>") || !strings.Contains(HelpFor("list"), "-j, --json") {
 		t.Fatal("unexpected public command list or list options")
+	}
+	if !strings.Contains(root, "  info [-j | --json] <name>") || !strings.Contains(HelpFor("info"), "-j, --json") ||
+		!strings.Contains(HelpFor("info"), "JSON 对象") || !strings.Contains(HelpFor("list"), "JSON 数组") {
+		t.Fatal("missing info usage or incorrect JSON help")
 	}
 }
 
@@ -106,6 +114,9 @@ func TestOptionAliases(t *testing.T) {
 			}
 			seen[opt.long], seen[opt.short] = true, true
 			var tail []string
+			if c.name == "info" && opt.long == jsonOption.long {
+				tail = []string{"demo"}
+			}
 			if c.name == "add" && opt != helpOption {
 				if opt.metavar != "" {
 					value, err := (config.Config{}).Get(strings.TrimPrefix(opt.long, "--"))
@@ -123,7 +134,7 @@ func TestOptionAliases(t *testing.T) {
 			}
 		}
 	}
-	for _, args := range [][]string{{"list", "-j", "--help"}, {"list", "-h", "--json"}} {
+	for _, args := range [][]string{{"list", "-j", "--help"}, {"list", "-h", "--json"}, {"info", "-j", "--help"}} {
 		if r, err := Parse(args); err != nil || !r.Help {
 			t.Fatalf("%v: %+v %v", args, r, err)
 		}
@@ -137,7 +148,7 @@ func TestOptionAliases(t *testing.T) {
 
 func TestOptionLikeOperands(t *testing.T) {
 	for _, name := range []string{"-h", "--help", "--", "-worker"} {
-		for _, command := range []string{"run", "status", "remove", "get"} {
+		for _, command := range []string{"run", "status", "info", "remove", "get"} {
 			r, err := Parse([]string{command, "--", name})
 			if err != nil || r.Help || r.Name != name {
 				t.Fatalf("%s -- %s: %+v, %v", command, name, r, err)
@@ -153,6 +164,8 @@ func TestOptionLikeOperands(t *testing.T) {
 func TestParseInvalid(t *testing.T) {
 	for _, args := range [][]string{
 		{"unknown"}, {"--help", "x"}, {"repair", "x"}, {"list", "--all"}, {"list", "--json", "x"},
+		{"info"}, {"info", "-j"}, {"info", "--json", ""}, {"info", "../x"}, {"info", "x", "y"},
+		{"info", "-x", "demo"}, {"info", "demo", "-j"}, {"status", "-j", "demo"},
 		{"add"}, {"add", "x"}, {"add", "x", "--", "cmd"}, {"add", "x", "app.exe", "arg"},
 		{"add", "x", ""}, {"add", "../x", "app.exe"}, {"add", "x", "app.exe", "--", "\x00"},
 		{"get"}, {"get", ""}, {"get", "../x"}, {"get", "x", ""}, {"get", "x", "restart", "extra"},

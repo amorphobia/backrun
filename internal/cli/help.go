@@ -14,6 +14,11 @@ func (o option) matches(arg string) bool {
 	return arg == o.short || arg == o.long
 }
 
+func (o option) withDescription(text string) option {
+	o.description = text
+	return o
+}
+
 var (
 	helpOption = option{"-h", "--help", "", "显示帮助并退出"}
 	jsonOption = option{"-j", "--json", "", "以 JSON 数组输出任务"}
@@ -73,6 +78,13 @@ var commands = []commandHelp{
 		name: "list", usage: "[-j | --json]", summary: "列出当前用户的 Backrun 任务",
 		detail:  "默认显示名称、调度器状态和登录自启设置。JSON 模式下警告仍写入 stderr。",
 		example: "list -j", options: []option{jsonOption},
+	},
+	{
+		name: "info", usage: "[-j | --json] <name>", summary: "查看任务的完整配置和运行信息",
+		detail: `显示已保存的配置（含默认值）、调度器状态、上次运行结果和注册路径。
+运行中的实例可能仍使用旧配置。文本和 JSON 均完整显示启动参数，分享前请检查敏感信息。`,
+		example: "info 本地服务\n  backrun info -j 本地服务",
+		options: []option{jsonOption.withDescription("输出单个 JSON 对象，启动参数为字符串数组")},
 	},
 	{
 		name: "status", usage: "<name>", summary: "查看任务状态和上次运行结果",

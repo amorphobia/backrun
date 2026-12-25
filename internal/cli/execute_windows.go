@@ -40,6 +40,13 @@ func list(out io.Writer, tasks []scheduler.Task, asJSON bool) error {
 	return nil
 }
 
+func singleLine(value string) string {
+	if strings.ContainsAny(value, "\t\r\n") {
+		return strconv.Quote(value)
+	}
+	return value
+}
+
 func get(out io.Writer, c config.Config, key string) error {
 	if key != "" {
 		value, err := c.Get(key)
@@ -53,11 +60,7 @@ func get(out io.Writer, c config.Config, key string) error {
 		if s.IsDefault {
 			continue
 		}
-		// Keep multi-line descriptions in a single row.
-		if strings.ContainsAny(s.Value, "\t\r\n") {
-			s.Value = strconv.Quote(s.Value)
-		}
-		if _, err := fmt.Fprintf(out, "%s\t%s\n", s.Key, s.Value); err != nil {
+		if _, err := fmt.Fprintf(out, "%s\t%s\n", s.Key, singleLine(s.Value)); err != nil {
 			return err
 		}
 	}
@@ -112,19 +115,17 @@ func Execute(r Request, out, diag io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "%s: %s\n", r.Name, message)
-	case "status":
+	case "status", "info":
 		t, err := s.Get(r.Name)
 		if err != nil {
 			return err
 		}
-		last, result := t.LastRun, "未知"
-		if last == "" {
-			last = "未知"
+		if r.Command == "info" {
+			return info(out, t, r.JSON)
 		}
-		if t.LastResult != nil {
-			result = fmt.Sprintf("%d (0x%08X)", *t.LastResult, *t.LastResult)
-		}
-		fmt.Fprintf(out, "任务\t%s\n调度器状态\t%s\n登录自启\t%t\n上次运行\t%s\n上次结果\t%s\n", t.Name, t.State, t.Config.Autostart, last, result)
+		last, result := historyText(t)
+		_, err = fmt.Fprintf(out, "任务\t%s\n调度器状态\t%s\n登录自启\t%t\n上次运行\t%s\n上次结果\t%s\n", t.Name, t.State, t.Config.Autostart, last, result)
+		return err
 	case "add":
 		if err := s.Add(r.Name, r.Config); err != nil {
 			return err

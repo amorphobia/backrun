@@ -10,6 +10,7 @@ import (
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/go-ole/go-ole"
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -75,16 +76,29 @@ func (s *Store) inspect(b *batch, reg *ole.IDispatch) (Task, *ole.IDispatch, err
 	// registration error and should not prevent the task being managed.
 	var history batch
 	defer history.close()
-	if tm, ok := history.get(reg, "LastRunTime").(time.Time); ok && tm.Year() >= 1901 {
-		t.LastRun = tm.Format("2006-01-02 15:04:05")
-	}
+	tm, _ := history.get(reg, "LastRunTime").(time.Time)
 	var result batch
 	defer result.close()
-	if n, ok := result.get(reg, "LastTaskResult").(int32); ok && (t.LastRun != "" || n != 0x41303) {
-		code := uint32(n)
-		t.LastResult = &code
-	}
+	n, ok := result.get(reg, "LastTaskResult").(int32)
+	t.LastRun, t.LastResult = taskHistory(tm, n, ok)
 	return t, def, nil
+}
+
+func taskHistory(tm time.Time, result int32, hasResult bool) (string, *uint32) {
+	var last string
+	if tm.Year() >= 1901 {
+		last = tm.Format(time.DateTime)
+	}
+	// A new task may report a placeholder date. Preserve a real process
+	// exit code equal to SCHED_S_TASK_HAS_NOT_RUN when a run is recorded.
+	if (last == "" || last == "1999-11-30 00:00:00") && (!hasResult || result == int32(windows.SCHED_S_TASK_HAS_NOT_RUN)) {
+		return "", nil
+	}
+	if !hasResult {
+		return last, nil
+	}
+	code := uint32(result)
+	return last, &code
 }
 
 func (s *Store) Get(name string) (Task, error) {

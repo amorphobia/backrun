@@ -32,10 +32,10 @@ func (r *Request) leadingOptions(cmd *commandHelp, args []string) ([]string, err
 		if err != nil {
 			return nil, err
 		}
-		switch opt {
-		case helpOption:
+		switch opt.long {
+		case helpOption.long:
 			r.Help = true
-		case jsonOption:
+		case jsonOption.long:
 			r.JSON = true
 		}
 	}
@@ -109,7 +109,7 @@ func Parse(args []string) (Request, error) {
 				return r, err
 			}
 		}
-	case "run", "remove", "status", "start", "stop", "restart":
+	case "run", "remove", "info", "status", "start", "stop", "restart":
 		if len(tail) != 1 {
 			return r, usage
 		}

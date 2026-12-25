@@ -16,6 +16,7 @@
 .\backrun.exe get "本地服务" restart
 .\backrun.exe start "本地服务"
 .\backrun.exe status "本地服务"
+.\backrun.exe info "本地服务"
 .\backrun.exe list -j | ConvertFrom-Json
 ```
 
@@ -34,6 +35,7 @@
 | `help [<subcmd>]` | 查看全局帮助或指定子命令的用法。 |
 | `add <name> <path> [options] [-- <parameters...>]` | 在注册时设置初始配置，不立即启动。名称忽略大小写，支持中文和内部空格，重名会失败。 |
 | `list` | 列出可管理任务。`-j` 或 `--json` 输出 JSON 数组，警告单独写入 stderr。 |
+| `info [-j \| --json] <name>` | 查看单个任务的完整配置、启动参数、调度器状态、上次运行结果和注册路径。 |
 | `status <name>` | 显示调度器状态、登录自启、上次运行时间和结果。缺失信息显示未知。 |
 | `start <name>` | 请求按需启动。已有实例时不重复启动。 |
 | `stop <name>` | 停止监管器和 Job 内的进程，保留任务定义和登录设置。 |
@@ -65,6 +67,20 @@ backrun add demo -a -w D:\App --restart=on-failure D:\Tools\worker.exe -- -d D:\
 - `--autostart` 和 `-a` 是开关，不消耗下一个参数。省略即关闭，也可以用 `--autostart=true` 或 `--autostart=false` 显式指定。其他选项的值可用空格或等号分隔。值以 `-` 开头时使用等号，例如 `--description=-worker`。
 - 任务名以 `-` 开头时，名称前的 `--` 只转义任务名。例如 `backrun add -- -worker .\worker.exe -a -- --help` 将任务注册为 `-worker`，开启登录自启，并向目标程序传递 `--help`。
 - 相对程序、工作目录和文件路径均按调用时的当前目录解析，程序路径不会按 `PATH` 搜索。分隔符后的目标参数逐个保存在任务 XML 内，不展开相对路径。**不要把明文凭据写在参数中。** 旧版 PowerShell 可能在启动程序前丢失空参数或改变引号，复杂参数推荐使用 PowerShell 7.3+ 的标准参数传递或 .NET 的 `ProcessStartInfo.ArgumentList`。
+
+## 查看任务详情
+
+```powershell
+backrun info "本地服务"
+$task = backrun info -j "本地服务" | ConvertFrom-Json
+$task.arguments
+```
+
+`info` 显示已保存的任务定义，包括各项默认值。运行期间修改配置后，当前实例可能仍在使用旧配置。监管程序路径取自计划任务注册的动作，因此也能用另一份 Backrun 检查原路径。**文本和 JSON 均完整显示启动参数，分享前请检查敏感信息。** 只需查看状态时可用 `backrun status <name>`。
+
+- 文本按 Windows 命令行规则显示参数。没有参数时显示“（无）”，单个空参数显示为 `""`。
+- `-j` 和 `--json` 均放在任务名前，输出单个 JSON 对象。`arguments` 为字符串数组，无参数时为 `[]`。`supervisor` 为注册的监管程序路径，`taskPath` 为任务计划程序中的路径。
+- `lastRun` 使用本地时间，例如 `2026-12-25T09:30:00`。`lastResult` 为无符号整数。无法取得的历史信息在文本中显示“未知”，在 JSON 中为 `null`。
 
 ## 配置与生命周期
 
@@ -122,4 +138,4 @@ go build -trimpath -buildvcs=false -ldflags="-s -w" -o dist/backrun.exe .
 .\integration\Test-Windows.ps1 -Exe .\dist\backrun.exe -Cases T12 -DesktopSeconds 60
 ```
 
-第二条命令覆盖 T03–T11 和 T13，会在 `\Backrun` 下创建唯一命名的临时任务，运行自建演示进程，检查归属后清理。若有其他任务，T11 会跳过全局修复。T13 验证注册时指定配置的三种位置和目标参数透传。测试可能产生 Windows 应用程序事件。第三条命令单独运行桌面观察场景，期间可无参数打开和关闭占位窗口。真实注销登录及任务计划程序界面编辑需单独验证。
+第二条命令覆盖 T03–T11、T13 和 T14，会在 `\Backrun` 下创建唯一命名的临时任务，运行自建演示进程，检查归属后清理。若有其他任务，T11 会跳过全局修复。T13 验证注册时指定配置的三种位置和目标参数透传。T14 核对 `info` 的文本和 JSON 输出及 `status` 的兼容性。测试可能产生 Windows 应用程序事件。第三条命令单独运行桌面观察场景，期间可无参数打开和关闭占位窗口。真实注销登录及任务计划程序界面编辑需单独验证。

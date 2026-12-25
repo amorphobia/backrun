@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -498,6 +498,55 @@ function Test-T13([string] $Base) {
         }
         Remove-Demo $name
     }
+}
+
+function Test-T14([string] $Name) {
+    # Register without target arguments and inspect the task from a different copy of Backrun.
+    $pending.Add($Name)
+    $null = Invoke-CLI @('add', $Name, $helper)
+    $task = Confirm-TestTask $Name
+    $before = $task.Xml
+    $json = Invoke-CLI @('info', '-j', $Name)
+    $sourceExe = (Resolve-Path -LiteralPath $Exe).ProviderPath
+    Assert-Result ($json -ceq (Invoke-CLI @('info', '--json', $Name) -Program $sourceExe)) 'info JSON aliases or supervisor paths differ'
+    $info = ConvertFrom-Json -InputObject $json -NoEnumerate
+    Assert-Result ($info -is [pscustomobject] -and $info.name -ceq $Name -and $info.state -ceq 'Ready' -and
+        $info.executable -ceq $helper -and $info.supervisor -ceq $runner -and $info.taskPath -ceq $task.Path) 'Unexpected info task identity or state'
+    Assert-Result ($info.arguments -is [array] -and $info.arguments.Count -eq 0 -and $info.description -ceq '' -and
+        $info.autostart -is [bool] -and !$info.autostart -and $info.workingDirectory -ceq (Split-Path $helper) -and
+        $info.stdin -ceq 'NUL' -and $info.stdout -ceq 'NUL' -and $info.stderr -ceq 'NUL' -and
+        $info.restart -ceq 'never' -and $info.restartDelay -ceq '5s') 'Missing default info settings'
+    Assert-Result ($null -eq $info.lastRun -and $null -eq $info.lastResult) "Unexpected history for a new task: $($info.lastRun), $($info.lastResult)"
+    foreach ($command in 'info', 'status') {
+        $fresh = Invoke-CLI @($command, $Name)
+        Assert-Result ($fresh -match '上次运行\s+未知' -and $fresh -match '上次结果\s+未知') "Unexpected $command history for a new task"
+    }
+    Assert-Result ((Get-Task $Name).Xml -ceq $before) 'info changed the task definition'
+    Remove-Demo $Name
+
+    $extra = @('', 'two words', 'a"b', 'with space\', '中文', '--help')
+    New-Demo $Name -Code 23 -Extra $extra
+    $null = Invoke-CLI @('set', $Name, 'description', '任务 & <demo>')
+    $null = Invoke-CLI @('set', $Name, 'stderr', 'info.err')
+    $null = Invoke-CLI @('start', $Name)
+    $null = Wait-Observation $Name
+    Wait-Ready $Name 23
+    $json = Invoke-CLI @('info', '--json', $Name.ToLowerInvariant())
+    $info = ConvertFrom-Json -InputObject $json -NoEnumerate
+    $expected = @((Join-Path $scratch $Name), '23', '0s') + $extra
+    Assert-Result ((ConvertTo-Json -InputObject $info.arguments) -ceq (ConvertTo-Json -InputObject $expected)) 'info lost argument boundaries'
+    Assert-Result ($info.name -ceq $Name -and $info.description -ceq '任务 & <demo>' -and
+        $info.stderr -ceq (Join-Path $scratch 'info.err')) 'info lost registered casing or saved settings'
+    # Check the raw timestamp because ConvertFrom-Json can turn ISO strings into DateTime.
+    Assert-Result ($json -cmatch '"lastRun"\s*:\s*"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"' -and
+        $info.lastResult -is [long] -and $info.lastResult -eq 23) 'Unexpected info history'
+    $text = Invoke-CLI @('info', $Name)
+    Assert-Result ($text -match '启动参数\s+' -and $text.Contains('"" "two words" a\"b "with space\\" 中文 --help') -and
+        $text -match '上次结果\s+23 \(0x00000017\)' -and $text.Contains($runner) -and $text.Contains("\Backrun\$Name")) 'Incomplete text info'
+    $status = Invoke-CLI @('status', $Name)
+    Assert-Result ($status.Contains('23 (0x00000017)') -and !$status.Contains('two words')) 'status lost the result or exposed arguments'
+    Remove-Demo $Name
+    Assert-Result ((Invoke-CLI @('info', '-j', $Name) -Fail) -ceq '') 'Missing task produced JSON on stdout'
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

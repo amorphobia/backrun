@@ -41,6 +41,9 @@ type definition struct {
 	}
 }
 
+// TaskPath returns the registered path for a Backrun task name.
+func TaskPath(name string) string { return folderPath + "\\" + name }
+
 func actionArgs(name string) string {
 	// A name such as "-h" must remain an operand of the internal command.
 	if strings.HasPrefix(name, "-") {
@@ -65,7 +68,7 @@ func parseDefinition(path, name, sid, taskXML, data string) (Task, error) {
 	if err := config.ValidateName(name); err != nil {
 		return t, err
 	}
-	if !strings.EqualFold(path, folderPath+"\\"+name) {
+	if !strings.EqualFold(path, TaskPath(name)) {
 		return t, errors.New("任务路径不匹配")
 	}
 	// The BSTR is already decoded. Discard only the UTF-16 declaration.

@@ -2,9 +2,15 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-25 任务详情
+
+- 当前 `dist\backrun.exe` 为 11,529,216 字节，SHA-256 为 `329E2478E9EF10BA5BF8DEDB731924517421E6DAF90E55E17EFCFACA8054D383`。全量 Go 测试、`go vet ./...`、[T02](scripts/Test-Terminal.ps1) 和普通账户下的 [T03、T06、T13、T14](integration/Test-Windows.ps1) 通过。
+- T14 从另一份 EXE 查询同一任务，确认 `info -j` 与 `info --json` 输出一致，监管程序路径来自已注册的动作，查询前后任务 XML 一致。核对了默认值、空参数数组、含空格和引号的参数、尾反斜杠、中文、上次运行时间和退出码 23。`status` 保留简短输出，任务不存在时 `info -j` 只向 stderr 报错。
+- 本机新建任务的历史占位值为 `1999-11-30 00:00:00` 和 `0x00041303`。修正后，`info` 和 `status` 将这组值显示为“未知”，`info -j` 的两个历史字段均为 `null`。单元测试确认有真实时间记录时保留相同数值的退出码。
+
 ## 2026-12-25 注册时设置初始配置
 
-- 当前 `dist\backrun.exe` 为 11,521,024 字节，SHA-256 为 `2096AA4D52A04DC3E40DD04D74ED06DCE2C0D53C739B37C4ADB14D026BAF0084`。全量 Go 测试、`go vet ./...`、[T02](scripts/Test-Terminal.ps1) 和普通账户下的 [T03、T04、T05、T09、T13](integration/Test-Windows.ps1) 通过。
+- 当时的 `dist\backrun.exe` 为 11,521,024 字节，SHA-256 为 `2096AA4D52A04DC3E40DD04D74ED06DCE2C0D53C739B37C4ADB14D026BAF0084`。全量 Go 测试、`go vet ./...`、[T02](scripts/Test-Terminal.ps1) 和普通账户下的 [T03、T04、T05、T09、T13](integration/Test-Windows.ps1) 通过。
 - T13 将八项配置分别放在任务名和程序路径之后、之前、之间。三次注册后 `get` 输出一致，登录触发器均指向当前用户，任务没有立即启动。非法延迟或长短选项重复时注册失败，随后仍可用同一任务名注册。
 - 手动启动其中一个演示任务后，核对了工作目录和三个标准流的实际字节。目标进程收到的参数保留了同名的 `-d`、`--autostart`、`--restart=always`，以及第二个 `--`、`--help` 和空串。测试任务已清理。
 

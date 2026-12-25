@@ -50,7 +50,7 @@ $bad = Invoke-Reference 'add'
 if ($bad.Code -ne 2 -or $bad.Out -or !$bad.Err.Contains('backrun add <name> <path> [options] [-- <parameters...>]')) {
     throw 'Expected incomplete add to print its usage on stderr with a nonzero exit and empty stdout.'
 }
-$commands = 'add', 'list', 'status', 'start', 'stop', 'restart', 'get', 'set', 'reset', 'remove', 'repair', 'help', 'run'
+$commands = 'add', 'list', 'info', 'status', 'start', 'stop', 'restart', 'get', 'set', 'reset', 'remove', 'repair', 'help', 'run'
 foreach ($command in $commands) {
     $specific = Get-ReferenceHelp $command
     if ($specific.Out -ceq $help.Out) { throw "Expected command-specific help for backrun $command." }
@@ -60,6 +60,10 @@ foreach ($invalid in 'help unknown', 'help add extra') {
     if ($result.Code -ne 2 -or $result.Out -or !$result.Err.Contains('backrun help [<subcmd>]')) {
         throw "Expected backrun $invalid to print help usage on stderr and exit 2."
     }
+}
+$incompleteInfo = Invoke-Reference 'info -j'
+if ($incompleteInfo.Code -ne 2 -or $incompleteInfo.Out -or !$incompleteInfo.Err.Contains('backrun info [-j | --json] <name>')) {
+    throw 'Expected incomplete info -j to print usage on stderr and exit 2 without JSON output.'
 }
 Write-Output "Verified help, -h and --help globally and for $($commands.Count) commands."
 Write-Output "Reference (strict UTF-8): help=$($help.Code), add=$($bad.Code). A 77 below means a stale exit code."

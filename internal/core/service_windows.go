@@ -24,7 +24,7 @@ func Open(command, name string) (*Service, error) {
 	s := new(Service)
 	var err error
 	switch command {
-	case "list", "get", "status":
+	case "list", "get", "status", "info":
 	default:
 		s.unlock, err = acquire("manage", 20000)
 		if err != nil {
