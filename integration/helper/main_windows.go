@@ -19,6 +19,23 @@ type observation struct {
 	Directory   string
 	Arguments   []string
 	Input       []byte
+	Environment map[string]bool `json:",omitempty"`
+}
+
+// T15 records comparisons only. Never serialize the inherited environment.
+func checkEnvironment() map[string]bool {
+	literal, hasLiteral := os.LookupEnv("BACKRUN_T15_LITERAL")
+	empty, hasEmpty := os.LookupEnv("BACKRUN_T15_EMPTY")
+	expanded, hasExpanded := os.LookupEnv("BACKRUN_T15_EXPANDED")
+	_, hasPathExt := os.LookupEnv("PATHEXT")
+	root := os.Getenv("SystemRoot")
+	return map[string]bool{
+		"Literal":  literal == "LiteralT15=中文 & <tag> %SystemRoot%",
+		"Empty":    hasEmpty && empty == "",
+		"Expanded": root != "" && expanded == "ExpandT15="+root+";%BACKRUN_T15_LITERAL%",
+		"PathExt":  hasPathExt,
+		"Cleared":  !hasLiteral && !hasEmpty && !hasExpanded,
+	}
 }
 
 func check(err error) {
@@ -31,10 +48,14 @@ func check(err error) {
 func record(kind string, input []byte) {
 	dir, err := os.Getwd()
 	check(err)
-	data, err := json.Marshal(observation{
+	o := observation{
 		PID: os.Getpid(), Parent: os.Getppid(), Millis: time.Now().UnixMilli(),
 		Directory: dir, Arguments: os.Args[4:], Input: input,
-	})
+	}
+	if len(o.Arguments) > 0 && o.Arguments[0] == "--probe-env" {
+		o.Environment = checkEnvironment()
+	}
+	data, err := json.Marshal(o)
 	check(err)
 	name := fmt.Sprintf("%s.%s-%d.json", os.Args[1], kind, os.Getpid())
 	check(os.WriteFile(name+".tmp", data, 0600))

@@ -20,6 +20,7 @@ type Config struct {
 	Executable            string
 	Arguments             []string
 	WorkingDirectory      string
+	Environment           []EnvVar
 	Stdin, Stdout, Stderr string
 	Restart, RestartDelay string
 }
@@ -96,6 +97,9 @@ func (c Config) Validate() error {
 			return errors.New("目标参数含有 XML 不支持的字符")
 		}
 	}
+	if err := validateEnvironment(c.Environment); err != nil {
+		return err
+	}
 	return c.validateSettings()
 }
 
@@ -124,7 +128,7 @@ func streamSetting(key, path string) Setting {
 	return Setting{key, value, strings.EqualFold(value, "NUL") || strings.EqualFold(value, "\\\\.\\NUL")}
 }
 
-// Settings lists only configurable keys, in help order. Compare effective
+// Settings lists scalar keys only, in help order. Compare effective
 // values while preserving the saved spelling for single-key queries.
 func (c Config) Settings() []Setting {
 	defaults := Config{Executable: c.Executable}

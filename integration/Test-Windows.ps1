@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -372,6 +372,7 @@ function Test-T09([string] $Name) {
 
 function Test-T10([string] $Name) {
     New-Demo $Name -Extra @('must-not-be-logged')
+    $null = Invoke-CLI @('set', $Name, 'env', 'BACKRUN_T10_HIDDEN=environment-must-not-be-logged')
     $locked = Join-Path $scratch 'locked.bin'
     $null = Invoke-CLI @('set', $Name, 'stdout', $locked)
     $null = Invoke-CLI @('set', $Name, 'restart', 'always')
@@ -397,7 +398,7 @@ function Test-T10([string] $Name) {
         return
     }
     $message = $events[0].Properties[0].Value
-    Assert-Result ($message -notlike '*must-not-be-logged*' -and $message -match 'stdout.*Win32 32\b') 'Missing error code or arguments leaked into event'
+    Assert-Result ($message -notlike '*must-not-be-logged*' -and $message -match 'stdout.*Win32 32\b') 'Missing error code or arguments or environment leaked into event'
     Write-Host "Application event 104: $message"
 }
 
@@ -547,6 +548,56 @@ function Test-T14([string] $Name) {
     Assert-Result ($status.Contains('23 (0x00000017)') -and !$status.Contains('two words')) 'status lost the result or exposed arguments'
     Remove-Demo $Name
     Assert-Result ((Invoke-CLI @('info', '-j', $Name) -Fail) -ceq '') 'Missing task produced JSON on stdout'
+}
+
+function Test-T15([string] $Name) {
+    $literal = 'LiteralT15=中文 & <tag> %SystemRoot%'
+    $template = 'ExpandT15=%sYsTeMrOoT%;%BACKRUN_T15_LITERAL%'
+    $extra = @('--probe-env', '--env', 'BACKRUN_T15_ARG=target')
+    $pending.Add($Name)
+    $null = Invoke-CLI @('add', $Name, $helper, '-E', 'BACKRUN_T15_EMPTY=', '-U', 'backrun_t15_empty') -Fail
+    $null = Invoke-CLI (@('add', $Name, $helper,
+        '--env', "BACKRUN_T15_LITERAL=$literal", '-E', 'BACKRUN_T15_EMPTY=',
+        '--env-expand', "BACKRUN_T15_EXPANDED=$template", '--unset-env', 'PATHEXT',
+        '--', (Join-Path $scratch $Name), '0', '0s') + $extra)
+    $null = Confirm-TestTask $Name
+    $null = Invoke-CLI @('set', $Name, 'description', 'Environment test')
+    Assert-Result ((Invoke-CLI @('get', $Name, 'env', 'backrun_t15_literal')) -ceq $literal) 'Saved literal value changed'
+    Assert-Result ((Invoke-CLI @('get', $Name, 'env', 'BACKRUN_T15_EXPANDED')) -ceq $template) 'Saved template changed'
+    Assert-Result ((Invoke-CLI @('get', $Name, 'env', 'BACKRUN_T15_EMPTY')) -ceq '') 'Empty variable was lost'
+    $null = Invoke-CLI @('get', $Name, 'env', 'pathext') -Fail
+
+    $json = Invoke-CLI @('info', '-j', $Name)
+    foreach ($summary in $json, (Invoke-CLI @('info', $Name)), (Invoke-CLI @('get', $Name)), (Invoke-CLI @('get', $Name, 'env'))) {
+        Assert-Result ($summary -match 'BACKRUN_T15_LITERAL' -and $summary -notmatch 'LiteralT15|ExpandT15') 'Missing rule name or exposed value'
+    }
+    $rules = (ConvertFrom-Json -InputObject $json).environment
+    $actions = @($rules | ForEach-Object { "$($_.name)=$($_.action)" } | Sort-Object)
+    Assert-Result (($actions -join ',') -eq 'BACKRUN_T15_EMPTY=set,BACKRUN_T15_EXPANDED=expand,BACKRUN_T15_LITERAL=set,PATHEXT=unset') 'Unexpected info environment rules'
+
+    $null = Invoke-CLI @('start', $Name)
+    $seen = Wait-Observation $Name
+    Wait-Ready $Name
+    Assert-Result ((ConvertTo-Json -InputObject $seen.Arguments) -ceq (ConvertTo-Json -InputObject $extra)) 'Target --env argument changed'
+    $checks = $seen.Environment
+    Assert-Result ($checks.Literal -and $checks.Empty -and $checks.Expanded -and !$checks.PathExt) 'Target did not receive the requested environment'
+
+    $null = Invoke-CLI @('set', $Name, 'env', 'backrun_t15_literal=changed')
+    $null = Invoke-CLI @('set', $Name, 'env-expand', 'BACKRUN_T15_EXPANDED=%SystemRoot%')
+    $null = Invoke-CLI @('set', $Name, 'unset-env', 'BACKRUN_T15_EMPTY')
+    $null = Invoke-CLI @('reset', $Name, 'env', 'pathext')
+    Assert-Result ((Invoke-CLI @('get', $Name, 'env', 'BACKRUN_T15_LITERAL')) -ceq 'changed') 'Case-insensitive update failed'
+    Assert-Result ((Invoke-CLI @('get', $Name, 'env', 'BACKRUN_T15_EXPANDED')) -ceq '%SystemRoot%') 'Template update failed'
+    $null = Invoke-CLI @('get', $Name, 'env', 'BACKRUN_T15_EMPTY') -Fail
+    Assert-Result ((Invoke-CLI @('get', $Name, 'env')) -notmatch 'PATHEXT') 'Single reset kept a rule'
+    $null = Invoke-CLI @('reset', $Name, 'env')
+    $null = Invoke-CLI @('get', $Name, 'env', 'BACKRUN_T15_LITERAL') -Fail
+    Assert-Result ((Get-Task $Name).Definition.Data -notmatch '<Environment\b') 'Reset retained environment XML'
+    $null = Invoke-CLI @('start', $Name)
+    $again = Wait-Observation $Name 2
+    Wait-Ready $Name
+    Assert-Result ($again.Environment.Cleared) 'Reset retained task variables'
+    Remove-Demo $Name
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

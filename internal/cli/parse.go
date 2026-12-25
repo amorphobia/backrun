@@ -13,6 +13,7 @@ type Request struct {
 	Command, Name, Key, Value string
 	Help, JSON                bool
 	Config                    config.Config
+	Env                       config.EnvVar
 }
 
 // Except for add, only leading options belong to Backrun. In particular,
@@ -89,25 +90,11 @@ func Parse(args []string) (Request, error) {
 		}
 		return r, nil
 	case "get", "set", "reset":
-		if r.Command == "get" && len(tail) == 1 {
-			break
-		}
-		n := 2
-		if r.Command == "set" {
-			n = 3
-		}
-		if len(tail) != n {
+		if len(tail) == 0 {
 			return r, usage
 		}
-		r.Key = tail[1]
-		if _, err := (config.Config{}).Get(r.Key); err != nil {
+		if err := r.parseSetting(tail[1:]); err != nil {
 			return r, err
-		}
-		if n == 3 {
-			r.Value = tail[2]
-			if _, err := (config.Config{}).With(r.Key, &r.Value); err != nil {
-				return r, err
-			}
 		}
 	case "run", "remove", "info", "status", "start", "stop", "restart":
 		if len(tail) != 1 {
@@ -118,4 +105,41 @@ func Parse(args []string) (Request, error) {
 	}
 	r.Name = tail[0]
 	return r, config.ValidateName(r.Name)
+}
+
+// parseSetting receives the operands after the task name. A missing env
+// name means all rules, but an explicitly empty name must never reset all.
+func (r *Request) parseSetting(args []string) error {
+	if r.Command == "get" && len(args) == 0 {
+		return nil
+	}
+	if len(args) == 0 || len(args) > 2 {
+		return fmt.Errorf("%s 的参数不正确", r.Command)
+	}
+	r.Key = args[0]
+	if r.Command == "set" {
+		if len(args) != 2 {
+			return errors.New("请指定配置项和值")
+		}
+		if config.IsEnvKey(r.Key) {
+			var err error
+			r.Env, err = config.ParseEnv(r.Key, args[1])
+			return err
+		}
+		r.Value = args[1]
+		_, err := (config.Config{}).With(r.Key, &r.Value)
+		return err
+	}
+	if r.Key == "env" {
+		if len(args) == 2 {
+			r.Env.Name = args[1]
+			return config.ValidateEnvName(r.Env.Name)
+		}
+		return nil
+	}
+	if len(args) != 1 {
+		return fmt.Errorf("%s 的参数不正确", r.Command)
+	}
+	_, err := (config.Config{}).Get(r.Key)
+	return err
 }

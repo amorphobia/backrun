@@ -12,7 +12,7 @@ import (
 // WinBase.h: ProcThreadAttributeValue(ProcThreadAttributeJobList, FALSE, TRUE, FALSE).
 const procThreadAttributeJobList = 0x0002000D
 
-func runOnce(c config.Config) (uint32, *failure) {
+func runOnce(c config.Config, env []uint16) (uint32, *failure) {
 	var std streams
 	defer std.close()
 	if f := std.prepare(c); f != nil {
@@ -39,7 +39,7 @@ func runOnce(c config.Config) (uint32, *failure) {
 		return 0, &failure{eventJob, "SetInformationJobObject", err}
 	}
 
-	process, f := launch(c, std, job)
+	process, f := launch(c, std, job, env)
 	if f != nil {
 		return 0, f
 	}
@@ -65,7 +65,7 @@ func runOnce(c config.Config) (uint32, *failure) {
 	}
 }
 
-func launch(c config.Config, std streams, job windows.Handle) (windows.Handle, *failure) {
+func launch(c config.Config, std streams, job windows.Handle, env []uint16) (windows.Handle, *failure) {
 	exe, err := windows.UTF16PtrFromString(c.Executable)
 	if err != nil {
 		return 0, &failure{eventConfig, "解析 Executable", err}
@@ -98,8 +98,13 @@ func launch(c config.Config, std streams, job windows.Handle) (windows.Handle, *
 	si.StdInput, si.StdOutput, si.StdErr = std.in, std.out, std.stderr
 	si.ProcThreadAttributeList = attrs.List()
 	var pi windows.ProcessInformation
-	const flags = windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_NO_WINDOW | windows.CREATE_SUSPENDED
-	if err := windows.CreateProcess(exe, args, nil, nil, true, flags, nil, dir, &si.StartupInfo, &pi); err != nil {
+	flags := uint32(windows.EXTENDED_STARTUPINFO_PRESENT | windows.CREATE_NO_WINDOW | windows.CREATE_SUSPENDED)
+	var block *uint16
+	if len(env) != 0 {
+		flags |= windows.CREATE_UNICODE_ENVIRONMENT
+		block = &env[0]
+	}
+	if err := windows.CreateProcess(exe, args, nil, nil, true, flags, block, dir, &si.StartupInfo, &pi); err != nil {
 		return 0, &failure{eventProcess, "CreateProcessW", err}
 	}
 	defer windows.CloseHandle(pi.Thread)

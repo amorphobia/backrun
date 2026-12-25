@@ -48,6 +48,9 @@ func singleLine(value string) string {
 }
 
 func get(out io.Writer, c config.Config, key string) error {
+	if key == "env" {
+		return listEnv(out, c)
+	}
 	if key != "" {
 		value, err := c.Get(key)
 		if err != nil {
@@ -64,7 +67,7 @@ func get(out io.Writer, c config.Config, key string) error {
 			return err
 		}
 	}
-	return nil
+	return listEnv(out, c)
 }
 
 func Execute(r Request, out, diag io.Writer) error {
@@ -99,8 +102,18 @@ func Execute(r Request, out, diag io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if r.Key == "env" && r.Env.Name != "" {
+			return getEnvValue(out, t.Config, r.Env.Name)
+		}
 		return get(out, t.Config, r.Key)
 	case "set", "reset":
+		if config.IsEnvKey(r.Key) {
+			if err := s.ConfigureEnv(r.Name, r.Env, r.Command == "reset"); err != nil {
+				return err
+			}
+			_, err = fmt.Fprintf(out, "已更新 %s 的环境变量配置\n", r.Name)
+			return err
+		}
 		var value *string
 		if r.Command == "set" {
 			value = &r.Value

@@ -2,9 +2,16 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-25 0.6 任务环境变量
+
+- 当前 `dist\backrun.exe` 为 11,571,712 字节，SHA-256 为 `8BB4D43A7945928587DF488322517FDAC2C7708E3E516CC30379259CC7BDB7EF`。全量 Go 测试、`go vet ./...` 及 [T02](scripts/Test-Terminal.ps1) 通过。
+- 本轮普通账户下的 [T03–T10、T13–T15](integration/Test-Windows.ps1) 通过。因 `\Backrun` 下存在其他任务，脚本跳过 T11 全局修复。统一变量名大小写处理后，最终构建再次通过 T10、T15。临时任务已清理。
+- T15 注册并启动演示任务，核对中文、等号、空值、屏蔽、`%SystemRoot%` 单次展开以及 `--` 后同名参数的透传。按名查询可读回原值或模板。`get` 汇总、`info` 文本和 JSON 都只列出名称和操作。重置全部规则后，任务定义不再包含 `Environment`，重新启动的程序中也没有测试变量。
+- T10 触发共享冲突，应用程序事件 104 包含 `stdout` 和 Win32 错误码 32，未出现启动参数和环境变量中的测试值。[监管器测试](internal/supervisor/environment_windows_test.go) 另用子进程验证了原始继承环境、自动重启复用、空值和缺失的区别。
+
 ## 2026-12-25 任务详情
 
-- 当前 `dist\backrun.exe` 为 11,529,216 字节，SHA-256 为 `329E2478E9EF10BA5BF8DEDB731924517421E6DAF90E55E17EFCFACA8054D383`。全量 Go 测试、`go vet ./...`、[T02](scripts/Test-Terminal.ps1) 和普通账户下的 [T03、T06、T13、T14](integration/Test-Windows.ps1) 通过。
+- 当时的 `dist\backrun.exe` 为 11,529,216 字节，SHA-256 为 `329E2478E9EF10BA5BF8DEDB731924517421E6DAF90E55E17EFCFACA8054D383`。全量 Go 测试、`go vet ./...`、[T02](scripts/Test-Terminal.ps1) 和普通账户下的 [T03、T06、T13、T14](integration/Test-Windows.ps1) 通过。
 - T14 从另一份 EXE 查询同一任务，确认 `info -j` 与 `info --json` 输出一致，监管程序路径来自已注册的动作，查询前后任务 XML 一致。核对了默认值、空参数数组、含空格和引号的参数、尾反斜杠、中文、上次运行时间和退出码 23。`status` 保留简短输出，任务不存在时 `info -j` 只向 stderr 报错。
 - 本机新建任务的历史占位值为 `1999-11-30 00:00:00` 和 `0x00041303`。修正后，`info` 和 `status` 将这组值显示为“未知”，`info -j` 的两个历史字段均为 `null`。单元测试确认有真实时间记录时保留相同数值的退出码。
 

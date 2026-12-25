@@ -118,7 +118,13 @@ func TestOptionAliases(t *testing.T) {
 				tail = []string{"demo"}
 			}
 			if c.name == "add" && opt != helpOption {
-				if opt.metavar != "" {
+				switch opt.metavar {
+				case "NAME=VALUE":
+					tail = append(tail, "MODE=prod")
+				case "NAME":
+					tail = append(tail, "MODE")
+				case "":
+				default:
 					value, err := (config.Config{}).Get(strings.TrimPrefix(opt.long, "--"))
 					if err != nil {
 						t.Fatal(err)

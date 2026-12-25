@@ -40,9 +40,9 @@
 | `start <name>` | 请求按需启动。已有实例时不重复启动。 |
 | `stop <name>` | 停止监管器和 Job 内的进程，保留任务定义和登录设置。 |
 | `restart <name>` | 等待旧实例停止后请求启动。超时返回错误。 |
-| `get <name> [<key>]` | 省略键时列出所有非默认配置。指定键时只输出该项的值，未设置时输出默认值。 |
+| `get <name> [<key> [<variable>]]` | 省略键时列出所有非默认配置。普通键输出保存的值或默认值。`env` 可按变量名查询。 |
 | `set <name> <key> <value>` | 只更改指定项。 |
-| `reset <name> <key>` | 清除覆盖值，恢复默认行为。 |
+| `reset <name> <key> [<variable>]` | 恢复默认行为。`env` 可撤销单个变量或全部变量的规则。 |
 | `remove <name>` | 删除已停止任务的定义，保留程序、目录和用户文件。 |
 | `repair` | 逐项检查并修复已失效的监管 EXE 路径。 |
 
@@ -63,7 +63,7 @@ backrun add -a -w D:\App -r on-failure demo D:\Tools\worker.exe -- -d D:\Config
 backrun add demo -a -w D:\App --restart=on-failure D:\Tools\worker.exe -- -d D:\Config
 ```
 
-- 每项配置只能指定一次。比如同时使用 `-r` 和 `--restart` 会报错。所有配置校验通过后才注册任务。注册后可以用 `backrun set demo restart always` 修改单项。
+- [环境变量选项](#任务环境变量)可重复使用。其他配置只能指定一次，比如同时使用 `-r` 和 `--restart` 会报错。所有配置校验通过后才注册任务。注册后可以用 `backrun set demo restart always` 修改单项。
 - `--autostart` 和 `-a` 是开关，不消耗下一个参数。省略即关闭，也可以用 `--autostart=true` 或 `--autostart=false` 显式指定。其他选项的值可用空格或等号分隔。值以 `-` 开头时使用等号，例如 `--description=-worker`。
 - 任务名以 `-` 开头时，名称前的 `--` 只转义任务名。例如 `backrun add -- -worker .\worker.exe -a -- --help` 将任务注册为 `-worker`，开启登录自启，并向目标程序传递 `--help`。
 - 相对程序、工作目录和文件路径均按调用时的当前目录解析，程序路径不会按 `PATH` 搜索。分隔符后的目标参数逐个保存在任务 XML 内，不展开相对路径。**不要把明文凭据写在参数中。** 旧版 PowerShell 可能在启动程序前丢失空参数或改变引号，复杂参数推荐使用 PowerShell 7.3+ 的标准参数传递或 .NET 的 `ProcessStartInfo.ArgumentList`。
@@ -80,6 +80,7 @@ $task.arguments
 
 - 文本按 Windows 命令行规则显示参数。没有参数时显示“（无）”，单个空参数显示为 `""`。
 - `-j` 和 `--json` 均放在任务名前，输出单个 JSON 对象。`arguments` 为字符串数组，无参数时为 `[]`。`supervisor` 为注册的监管程序路径，`taskPath` 为任务计划程序中的路径。
+- `environment` 只列出任务自定义的环境变量名和操作，例如 `[{"name":"MODE","action":"set"}]`。没有规则时为 `[]`。文本和 JSON 均隐藏环境变量值。
 - `lastRun` 使用本地时间，例如 `2026-12-25T09:30:00`。`lastResult` 为无符号整数。无法取得的历史信息在文本中显示“未知”，在 JSON 中为 `null`。
 
 ## 配置与生命周期
@@ -95,7 +96,7 @@ $task.arguments
 | `restart` | `-r`、`--restart <policy>` | `never`、`on-failure`、`always` | `never` |
 | `restart-delay` | `-t`、`--restart-delay <duration>` | 正时长，例如 `500ms`、`10s`、`1m` | `5s` |
 
-`backrun get <name>` 按上表顺序输出与默认值不同的配置，每行一项，键和值用制表符分隔。值中含有换行或制表符时会加双引号并转义。全部为默认值时不输出内容，退出码为 0。查询的是已保存的任务配置，不包含目标程序路径和启动参数。
+`backrun get <name>` 按上表顺序输出与默认值不同的配置，再列出环境变量规则。普通配置每行一项，键和值用制表符分隔。值中含有换行或制表符时会加双引号并转义。全部为默认值时不输出内容，退出码为 0。查询的是已保存的任务配置，不包含目标程序路径和启动参数。
 
 例如，显式设置 `restart-delay` 为 `5000ms` 后，该时长与默认的 `5s` 相同，汇总会省略此项。`backrun get <name> restart-delay` 仍输出 `5000ms`。
 
@@ -104,6 +105,37 @@ $task.arguments
 - 输出按原始字节追加，两个流可以共用一个文件。打开显式配置的文件失败时，目标不会启动。Backrun 不创建默认日志目录，不轮转文件。
 - `start` 成功表示调度器接受请求。`Running` 包括监管器等待接棒进程或等待下一轮的时间，不代表应用已就绪。每一轮由首进程的退出码决定结果，等待整个 Windows Job 清空后才决定是否重启。`on-failure` 只在首进程非零退出时重启。用户主动停止会结束整个监管实例。极短的重启周期内，CLI 启动到停止请求送达前仍可能开始新一轮。
 - 目标主动创建的窗口、通过外部服务启动的进程不在隐藏窗口或进程树清理的保证范围内。`run <name>` 是调度器内部入口。
+
+## 任务环境变量
+
+默认继承任务计划程序启动监管器时提供的环境。以下 PowerShell 示例为目标程序设置 `MODE`，在原有 `PATH` 前加入工具目录，并屏蔽 `HTTP_PROXY`。这些操作只影响该任务启动的程序及其子进程，不修改系统、用户或当前终端的环境。
+
+```powershell
+backrun add demo D:\Tools\worker.exe -E MODE=prod -X 'PATH=D:\Tools\bin;%PATH%' -U HTTP_PROXY -- --port 8080
+```
+
+| `add` 选项 | 修改已有任务 | 启动时的行为 |
+|---|---|---|
+| `-E`、`--env NAME=VALUE` | `backrun set demo env MODE=prod` | 按字面值设置，保留值中的等号和 `%变量名%`。 |
+| `-X`、`--env-expand NAME=VALUE` | `backrun set demo env-expand 'PATH=D:\Tools\bin;%PATH%'` | 使用监管器继承的环境展开一次 `%变量名%`。 |
+| `-U`、`--unset-env NAME` | `backrun set demo unset-env HTTP_PROXY` | 让目标程序看不到该变量。 |
+
+变量名忽略大小写。一次 `add` 可以设置多个变量，同名规则会报错。`set` 每次新增或替换一个变量的规则。注意大写 `-E` 设置环境变量，小写 `-e` 指定标准错误文件。
+
+`env-expand` 在任务启动时展开。它只读取原始继承环境，不能引用同一任务中其他规则设置的新值。未定义的引用保留原文，展开结果中的引用不会递归展开。运行中的监管器自动重启程序时复用首次启动的环境。修改后可用 `backrun restart demo` 立即应用。
+
+```powershell
+backrun set demo env 'MODE='       # 变量存在，值为空
+backrun set demo unset-env MODE    # 变量不存在
+backrun reset demo env MODE        # 撤销 MODE 的规则，恢复继承
+backrun get demo env               # 列出其余规则
+backrun get demo env PATH          # 输出保存的模板，保留 %PATH%
+backrun reset demo env             # 撤销此任务的所有环境变量规则
+```
+
+`get demo` 和 `get demo env` 每条规则输出三列，依次为 `env`、变量名和操作（`set`、`expand`、`unset`），以制表符分隔。只有 `get demo env NAME` 输出保存的原值。空值输出空行并返回 0。变量被屏蔽或没有规则时返回 1，原因写入 stderr。查询不会读取当前终端或正在运行的进程环境。
+
+**环境变量规则以明文保存在计划任务 XML 中，命令也可能留在终端历史中。请勿用它们保存凭据。** 使用环境规则前，请确保任务注册的监管程序也已升级到支持这些规则的版本。
 
 ## 移动与排错
 
@@ -138,4 +170,4 @@ go build -trimpath -buildvcs=false -ldflags="-s -w" -o dist/backrun.exe .
 .\integration\Test-Windows.ps1 -Exe .\dist\backrun.exe -Cases T12 -DesktopSeconds 60
 ```
 
-第二条命令覆盖 T03–T11、T13 和 T14，会在 `\Backrun` 下创建唯一命名的临时任务，运行自建演示进程，检查归属后清理。若有其他任务，T11 会跳过全局修复。T13 验证注册时指定配置的三种位置和目标参数透传。T14 核对 `info` 的文本和 JSON 输出及 `status` 的兼容性。测试可能产生 Windows 应用程序事件。第三条命令单独运行桌面观察场景，期间可无参数打开和关闭占位窗口。真实注销登录及任务计划程序界面编辑需单独验证。
+第二条命令覆盖 T03–T11 和 T13–T15，会在 `\Backrun` 下创建唯一命名的临时任务，运行自建演示进程，检查归属后清理。若有其他任务，T11 会跳过全局修复。T13 验证注册时指定配置的三种位置和目标参数透传。T14 核对 `info` 的文本和 JSON 输出及 `status` 的兼容性。T15 验证环境规则的保存、查询、展开、屏蔽和重置，并检查目标程序的实际环境。测试可能产生 Windows 应用程序事件。第三条命令单独运行桌面观察场景，期间可无参数打开和关闭占位窗口。真实注销登录及任务计划程序界面编辑需单独验证。

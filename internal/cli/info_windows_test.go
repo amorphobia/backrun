@@ -31,7 +31,8 @@ func TestInfoDefaults(t *testing.T) {
 	want := map[string]any{
 		"name": "服务 A", "description": "", "state": "Ready", "autostart": false,
 		"executable": "D:\\App\\worker.exe", "arguments": []any{}, "workingDirectory": "D:\\App",
-		"stdin": "NUL", "stdout": "NUL", "stderr": "NUL", "restart": "never", "restartDelay": "5s",
+		"environment": []any{},
+		"stdin":       "NUL", "stdout": "NUL", "stderr": "NUL", "restart": "never", "restartDelay": "5s",
 		"lastRun": nil, "lastResult": nil, "supervisor": "D:\\Tools\\backrun.exe", "taskPath": "\\Backrun\\服务 A",
 	}
 	if !reflect.DeepEqual(got, want) {

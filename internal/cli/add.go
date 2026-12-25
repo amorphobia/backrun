@@ -12,6 +12,7 @@ import (
 // After both operands, "--" ends parsing and the target owns the rest.
 func (r *Request) parseAdd(cmd *commandHelp, args []string) error {
 	var operands, params []string
+	var environment []config.EnvVar
 	values := make(map[string]string)
 	for len(args) > 0 {
 		arg := args[0]
@@ -49,9 +50,6 @@ func (r *Request) parseAdd(cmd *commandHelp, args []string) error {
 			r.Help = true
 			return nil
 		}
-		if _, exists := values[opt.long]; exists {
-			return fmt.Errorf("重复指定选项 %s", opt.long)
-		}
 		if !inline {
 			if opt.metavar == "" {
 				value = "true"
@@ -61,6 +59,20 @@ func (r *Request) parseAdd(cmd *commandHelp, args []string) error {
 				}
 				value, args = args[0], args[1:]
 			}
+		}
+		key := strings.TrimPrefix(opt.long, "--")
+		if config.IsEnvKey(key) {
+			v, err := config.ParseEnv(key, value)
+			if err != nil {
+				return err
+			}
+			// Keep every rule until validation so conflicting names cannot
+			// silently replace one another, even across different options.
+			environment = append(environment, v)
+			continue
+		}
+		if _, exists := values[opt.long]; exists {
+			return fmt.Errorf("重复指定选项 %s", opt.long)
 		}
 		values[opt.long] = value
 	}
@@ -84,6 +96,10 @@ func (r *Request) parseAdd(cmd *commandHelp, args []string) error {
 				return err
 			}
 		}
+	}
+	c.Environment = environment
+	if err := c.Validate(); err != nil {
+		return err
 	}
 	r.Config = c
 	return nil

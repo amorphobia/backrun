@@ -86,6 +86,22 @@ func (s *Service) Configure(name, key string, value *string) error {
 	return s.Update(old, next)
 }
 
+// ConfigureEnv edits the saved rules only. Resetting a rule restores
+// inheritance, while an Unset rule hides the variable from the target.
+func (s *Service) ConfigureEnv(name string, rule config.EnvVar, reset bool) error {
+	old, err := s.Get(name)
+	if err != nil {
+		return err
+	}
+	next := old
+	if reset {
+		next.Config = old.Config.ResetEnv(rule.Name)
+	} else {
+		next.Config = old.Config.WithEnv(rule)
+	}
+	return s.Update(old, next)
+}
+
 // Run is invoked by Task Scheduler. Release all COM resources before waiting
 // on a process tree, and use a single config snapshot for every restart.
 func Run(name string) uint32 {

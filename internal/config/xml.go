@@ -25,6 +25,17 @@ type restartXML struct {
 	Delay  string `xml:",omitempty"`
 }
 
+type environmentXML struct {
+	Rules []ruleXML `xml:",any"`
+}
+
+type ruleXML struct {
+	XMLName xml.Name
+	Name    string `xml:"name,attr"`
+	Expand  bool   `xml:"expand,attr,omitempty"`
+	Value   string `xml:",chardata"`
+}
+
 // Encode returns the single fragment for ITaskDefinition.Data. Description
 // and logon triggers live in the task definition outside this fragment.
 func Encode(c Config) (string, error) {
@@ -32,10 +43,11 @@ func Encode(c Config) (string, error) {
 		return "", err
 	}
 	doc := struct {
-		XMLName xml.Name
-		Version string `xml:"version,attr"`
-		Process processXML
-		Restart *restartXML `xml:",omitempty"`
+		XMLName     xml.Name
+		Version     string `xml:"version,attr"`
+		Process     processXML
+		Restart     *restartXML     `xml:",omitempty"`
+		Environment *environmentXML `xml:",omitempty"`
 	}{
 		XMLName: xml.Name{Space: taskNamespace, Local: "Backrun"},
 		Version: "1",
@@ -48,23 +60,39 @@ func Encode(c Config) (string, error) {
 	if c.Restart != "" || c.RestartDelay != "" {
 		doc.Restart = &restartXML{Policy: c.Restart, Delay: c.RestartDelay}
 	}
+	if len(c.Environment) != 0 {
+		doc.Environment = &environmentXML{}
+		for _, v := range c.Environment {
+			tag := "Variable"
+			if v.Unset {
+				tag = "Unset"
+			}
+			doc.Environment.Rules = append(doc.Environment.Rules, ruleXML{
+				XMLName: xml.Name{Local: tag}, Name: v.Name, Expand: v.Expand, Value: v.Value,
+			})
+		}
+	}
 	b, err := xml.Marshal(doc)
 	return string(b), err
 }
 
-// Every v1 element has a unique parent. Only Arg can occur more than once.
+// Every v1 element has a unique parent. Arguments and Environment are lists.
 var children = map[string][]string{
-	"":          {"Backrun"},
-	"Backrun":   {"Process", "Restart"},
-	"Process":   {"Executable", "Arguments", "WorkingDirectory", "Stdin", "Stdout", "Stderr"},
-	"Arguments": {"Arg"},
-	"Restart":   {"Policy", "Delay"},
+	"":            {"Backrun"},
+	"Backrun":     {"Process", "Restart", "Environment"},
+	"Process":     {"Executable", "Arguments", "WorkingDirectory", "Stdin", "Stdout", "Stderr"},
+	"Arguments":   {"Arg"},
+	"Restart":     {"Policy", "Delay"},
+	"Environment": {"Variable", "Unset"},
 }
 
-func checkElement(start xml.StartElement) error {
+func (c *Config) readAttributes(start xml.StartElement) error {
 	if start.Name.Space != taskNamespace {
 		return errors.New("Backrun XML 命名空间不匹配")
 	}
+	tag := start.Name.Local
+	isRule := tag == "Variable" || tag == "Unset"
+	v := EnvVar{Unset: tag == "Unset"}
 	seen := make(map[xml.Name]bool)
 	version := xml.Name{Local: "version"}
 	for _, a := range start.Attr {
@@ -75,16 +103,26 @@ func checkElement(start xml.StartElement) error {
 		switch {
 		case a.Name.Space == "xmlns" || a.Name == (xml.Name{Local: "xmlns"}):
 			// Namespace declarations have already been resolved by Decoder.
-		case start.Name.Local == "Backrun" && a.Name == version:
+		case tag == "Backrun" && a.Name == version:
 			if a.Value != "1" {
 				return errors.New("不支持的 Backrun 配置版本")
 			}
+		case isRule && a.Name == (xml.Name{Local: "name"}):
+			v.Name = a.Value
+		case tag == "Variable" && a.Name == (xml.Name{Local: "expand"}):
+			if a.Value != "true" && a.Value != "false" {
+				return errors.New("环境变量的 expand 属性仅支持 true 或 false")
+			}
+			v.Expand = a.Value == "true"
 		default:
 			return errors.New("Backrun XML 含有未知属性")
 		}
 	}
-	if start.Name.Local == "Backrun" && !seen[version] {
+	if tag == "Backrun" && !seen[version] {
 		return errors.New("缺少 Backrun 配置版本")
+	}
+	if isRule {
+		c.Environment = append(c.Environment, v)
 	}
 	return nil
 }
@@ -109,29 +147,33 @@ func Decode(data string) (Config, error) {
 			break
 		}
 		if err != nil {
-			return Config{}, fmt.Errorf("Backrun XML 无效: %w", err)
+			// Decoder errors may contain malformed input, including secrets.
+			line, column := d.InputPos()
+			return Config{}, fmt.Errorf("Backrun XML 无效（第 %d 行，第 %d 列）", line, column)
 		}
 		parent := stack[len(stack)-1]
 		switch t := token.(type) {
 		case xml.StartElement:
 			key := t.Name.Local
-			if !slices.Contains(children[parent], key) || (seen[key] && key != "Arg") {
-				return Config{}, fmt.Errorf("Backrun XML 元素 %q 重复或位置无效", key)
+			if !slices.Contains(children[parent], key) || (seen[key] && parent != "Arguments" && parent != "Environment") {
+				return Config{}, errors.New("Backrun XML 元素未知、重复或位置无效")
 			}
-			if err := checkElement(t); err != nil {
+			if err := c.readAttributes(t); err != nil {
 				return Config{}, err
 			}
 			seen[key] = true
 			stack = append(stack, key)
 		case xml.CharData:
-			if parent == "Arg" || values[parent] != nil {
+			if parent == "Arg" || parent == "Variable" || values[parent] != nil {
 				text.Write(t)
-			} else if strings.Trim(string(t), " \t\r\n") != "" {
+			} else if parent == "Unset" || strings.Trim(string(t), " \t\r\n") != "" {
 				return Config{}, errors.New("Backrun XML 容器含有意外文本")
 			}
 		case xml.EndElement:
 			if parent == "Arg" {
 				c.Arguments = append(c.Arguments, text.String())
+			} else if parent == "Variable" {
+				c.Environment[len(c.Environment)-1].Value = text.String()
 			} else if value := values[parent]; value != nil {
 				if text.Len() == 0 {
 					return Config{}, fmt.Errorf("Backrun XML 元素 %s 不能为空", parent)

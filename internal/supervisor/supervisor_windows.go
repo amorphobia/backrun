@@ -25,8 +25,12 @@ func shouldRestart(policy string, code uint32) bool {
 }
 
 func run(c config.Config, log *events, beforeRetry func() error) uint32 {
+	env, err := taskEnvironment(c.Environment)
+	if err != nil {
+		return log.fail(&failure{eventConfig, "准备目标进程环境", err})
+	}
 	for {
-		code, failed := runOnce(c)
+		code, failed := runOnce(c, env)
 		if failed != nil {
 			return log.fail(failed)
 		}

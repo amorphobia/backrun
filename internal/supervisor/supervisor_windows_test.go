@@ -52,6 +52,17 @@ func TestSupervisorChild(t *testing.T) {
 		io.WriteString(os.Stderr, "err")
 	case "argv":
 		json.NewEncoder(os.Stdout).Encode(args)
+	case "environment":
+		values := make(map[string]string)
+		for _, name := range args {
+			if !strings.HasPrefix(name, "BACKRUN_TEST_") {
+				t.Fatal("unexpected test variable")
+			}
+			if value, ok := os.LookupEnv(name); ok {
+				values[name] = value
+			}
+		}
+		json.NewEncoder(os.Stdout).Encode(values)
 	case "handoff":
 		child := command(helper(t, ".", "successor", args[0]))
 		if err := child.Start(); err != nil {
@@ -68,7 +79,11 @@ func TestSupervisorChild(t *testing.T) {
 		log := &events{write: func(_ uint32, msg string) error { _, err := fmt.Fprintln(os.Stderr, msg); return err }}
 		os.Exit(int(run(c, log, allowRetry)))
 	case "retry":
-		io.WriteString(os.Stdout, "round")
+		if len(args) > 0 && args[0] == "environment" {
+			io.WriteString(os.Stdout, os.Getenv("BACKRUN_TEST_ATTEMPT"))
+		} else {
+			io.WriteString(os.Stdout, "round")
+		}
 		if _, err := os.Stat("started"); os.IsNotExist(err) {
 			if err := os.WriteFile("started", []byte("1"), 0600); err == nil {
 				os.Exit(23)
@@ -99,7 +114,11 @@ func read(t *testing.T, path string) string {
 
 func once(t *testing.T, c config.Config, want uint32) {
 	t.Helper()
-	code, f := runOnce(c)
+	env, err := taskEnvironment(c.Environment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, f := runOnce(c, env)
 	if f != nil {
 		t.Fatalf("%s failed: %v", f.stage, f.err)
 	}
@@ -209,7 +228,7 @@ func TestRejectedJobCannotRun(t *testing.T) {
 	if f := std.prepare(c); f != nil {
 		t.Fatal(f.err)
 	}
-	if p, f := launch(c, std, windows.InvalidHandle); f == nil {
+	if p, f := launch(c, std, windows.InvalidHandle, nil); f == nil {
 		windows.TerminateProcess(p, 1)
 		windows.CloseHandle(p)
 		t.Fatal("process created with invalid Job")

@@ -58,10 +58,11 @@ func (c *commandHelp) findOption(name string) (option, error) {
 var commands = []commandHelp{
 	{
 		name: "add", usage: "<name> <path> [options] [-- <parameters...>]", summary: "注册后台任务",
-		detail: `任务名在前，程序路径在后。选项可放在两者之前、之间或之后，每项只能指定一次。
+		detail: `任务名在前，程序路径在后。选项可放在两者之前、之间或之后。
+环境选项可以重复，但变量名不能重复（忽略大小写）。其他配置项只能指定一次。
 选项值可用空格或等号分隔，如 --restart=always。相对路径按调用目录解析。
 任务名以 - 开头时，在名称前加 --。程序路径和选项之后的 -- 用于分隔目标参数。
-目标参数原样保存，请勿放入明文凭据。注册后不会立即启动程序。`,
+启动参数和环境变量规则以明文保存，请勿放入凭据。注册后不会立即启动程序。`,
 		options: []option{
 			{"-d", "--description", "<text>", "任务说明，默认空"},
 			{"-a", "--autostart", "", "当前用户登录时启动，默认关闭"},
@@ -71,8 +72,11 @@ var commands = []commandHelp{
 			{"-e", "--stderr", "<file>", "追加标准错误，默认 NUL"},
 			{"-r", "--restart", "<policy>", "never（默认）、on-failure、always"},
 			{"-t", "--restart-delay", "<duration>", "正时长，例如 500ms 或 5s，默认 5s"},
+			{"-E", "--env", "NAME=VALUE", "设置字面值，NAME= 表示空值"},
+			{"-X", "--env-expand", "NAME=VALUE", "对继承环境中的 %变量名% 展开一次"},
+			{"-U", "--unset-env", "NAME", "对目标程序屏蔽指定变量"},
 		},
-		example: `add 本地服务 D:\Tools\worker.exe --autostart -r on-failure -- --config "D:\Config A\app.toml"`,
+		example: `add 本地服务 D:\Tools\worker.exe -a -r on-failure -E MODE=prod -- --config "D:\Config A\app.toml"`,
 	},
 	{
 		name: "list", usage: "[-j | --json]", summary: "列出当前用户的 Backrun 任务",
@@ -82,7 +86,8 @@ var commands = []commandHelp{
 	{
 		name: "info", usage: "[-j | --json] <name>", summary: "查看任务的完整配置和运行信息",
 		detail: `显示已保存的配置（含默认值）、调度器状态、上次运行结果和注册路径。
-运行中的实例可能仍使用旧配置。文本和 JSON 均完整显示启动参数，分享前请检查敏感信息。`,
+环境变量只显示名称和操作。文本和 JSON 均完整显示启动参数，分享前请检查敏感信息。
+运行中的实例可能仍使用旧配置。`,
 		example: "info 本地服务\n  backrun info -j 本地服务",
 		options: []option{jsonOption.withDescription("输出单个 JSON 对象，启动参数为字符串数组")},
 	},
@@ -107,20 +112,37 @@ var commands = []commandHelp{
 		example: "restart 本地服务",
 	},
 	{
-		name: "get", usage: "<name> [<key>]", summary: "列出非默认配置或读取单项值",
-		detail: "省略 key 时，每行输出一个非默认配置项，键和值用制表符分隔。全部为默认值时无输出。\n" +
-			"指定 key 时只输出该项的值，未设置时输出默认值。运行中的监管器可能仍使用旧配置。\n\n" + settings,
-		example: "get 本地服务\n  backrun get 本地服务 restart",
+		name: "get", usage: "<name> [<key> [<variable>]]", summary: "列出非默认配置或读取单项值",
+		detail: `省略 key 时，每行输出一个非默认配置项，全部为默认值时无输出。
+指定普通配置项时输出已保存的值或默认值。运行中的监管器可能仍使用旧配置。
+get <name> env 仅列出变量名和操作（set、expand、unset）。
+get <name> env NAME 显示未展开的原值。已屏蔽或未配置时返回错误。
+
+` + settings,
+		example: "get 本地服务\n  backrun get 本地服务 restart\n  backrun get 本地服务 env MODE",
 	},
 	{
 		name: "set", usage: "<name> <key> <value>", summary: "设置一个配置项",
-		detail:  "相对路径按调用目录解析。进程和重启配置在下次启动监管器时生效。\n\n" + settings,
-		example: "set 本地服务 restart on-failure",
+		detail: `相对路径按调用目录解析。进程、环境和重启配置在下次启动监管器时生效。
+每次只更新一个变量，名称忽略大小写。规则以明文保存，请勿放入凭据。
+  env NAME=VALUE         设置字面值，NAME= 表示空值
+  env-expand NAME=VALUE  从原始继承环境展开一次 %变量名%，未定义的引用保留原文
+  unset-env NAME         让目标程序看不到该变量
+
+` + settings,
+		example: `set 本地服务 restart on-failure
+  backrun set 本地服务 env MODE=prod
+  backrun set 本地服务 env-expand 'PATH=D:\Tools\bin;%PATH%'
+  backrun set 本地服务 unset-env HTTP_PROXY`,
 	},
 	{
-		name: "reset", usage: "<name> <key>", summary: "恢复一个配置项的默认值",
-		detail:  "重置标准流只解除重定向，保留用户文件。需要立即应用时请执行 restart。\n\n" + settings,
-		example: "reset 本地服务 stderr",
+		name: "reset", usage: "<name> <key> [<variable>]", summary: "重置配置项或环境变量规则",
+		detail: `重置标准流只解除重定向，保留用户文件。需要立即应用时请执行 restart。
+reset <name> env NAME 撤销指定变量的规则，恢复继承。
+reset <name> env 撤销此任务的全部环境变量规则。
+
+` + settings,
+		example: "reset 本地服务 stderr\n  backrun reset 本地服务 env HTTP_PROXY",
 	},
 	{
 		name: "remove", usage: "<name>", summary: "删除已停止任务的定义",
