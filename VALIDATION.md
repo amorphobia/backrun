@@ -2,6 +2,15 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-27 0.9 桌面任务管理器
+
+- 在 `64063e0` 基础上生成资源并构建，`dist\backrun.exe` 为 12,208,640 字节，SHA-256 为 `BBFD7CB7C92603495B6FBDCF120555EC0BC41E8574FB3641F4CF1CAA3E82B4F1`。CLI 与 Windows 文件属性的版本均为 `0.9.0`。全量 Go 测试、`go vet ./...` 及 desktop、core、winargs、taskfile 四个包的竞态检测通过。
+- 通过 MyGo 的离线测试器验证左右分栏选中项、切换页签、启停按钮、参数显隐和环境变量编辑。检查了传统和现代样式、缩小窗口及深色界面。参数测试覆盖空字符串、首尾空白、引号、尾反斜杠、调整顺序、粘贴多行、取消导入和保留 CRLF。Windows 10 和 Windows Server 2022 尚未实机验证。
+- 在 Windows 11 实际运行 EXE，通过 Windows UI 自动化打开“新建任务”，确认独立弹窗禁用主窗口，取消后恢复。再次打开并保存一个无触发器的临时任务，用 `info -j` 确认 `--profile "Work Files" --verbose ""` 保存为四个参数。重新打开“编辑任务”修改说明并保存，CLI 回读说明和参数正确。关闭 GUI 返回 0，已核对并清理临时任务。
+- 在普通账户下运行 [整份配置保存测试](internal/core/save_integration_windows_test.go)。独立 COM 会话读回程序、各路径、参数、环境规则和重启设置，模拟 CLI 修改说明后，旧快照的保存、停止和删除均被拒绝。未启动测试目标，已清理临时任务。
+- [T02](scripts/Test-Terminal.ps1) 验证了三个终端、18 个子命令的帮助和版本资源。[Windows 回归](integration/Test-Windows.ps1) T03–T10、T13–T19 通过。由于 `\Backrun` 中有其他任务，脚本跳过了 T11 全局修复。未验证真实注销登录和任务计划程序界面编辑。
+- T12 通过。修改新建弹窗中的任务名后取消，触发未保存确认。Windows 原生确认框未提供常规 UI 自动化调用模式，改用 `TDM_CLICK_BUTTON` 选择“放弃更改”。主窗口恢复后正常关闭，退出码为 0。演示目标共启动 3 次，关窗前后监管器 PID 均为 51264。已停止并清理演示任务。
+
 ## 2026-12-27 0.8 版本、运行条件检查与监管程序切换
 
 - 本轮测试的 `dist\backrun.exe` 为 11,903,488 字节，SHA-256 为 `1858CBE061691EDA91F7C633C5DD7567669FAA5FBC69170A804C5021A6BCB2A3`。Go 1.27.5，windows/amd64。在 `1b3fbd9` 基础上构建，`version` 标出了未提交的修改。另用 `-buildvcs=false` 构建，Git 提交显示“未知”。

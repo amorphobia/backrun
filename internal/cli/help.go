@@ -238,7 +238,7 @@ func HelpFor(command string) string {
 	var b strings.Builder
 	c := findCommand(command)
 	if c == nil {
-		b.WriteString("Backrun · 当前用户的 Windows 后台应用管理器\n\n用法\n  backrun                 打开占位窗口\n  backrun <命令> [选项] [参数...]\n\n命令\n")
+		b.WriteString("Backrun · 当前用户的 Windows 后台应用管理器\n\n用法\n  backrun                 打开任务管理窗口\n  backrun <命令> [选项] [参数...]\n\n命令\n")
 		for _, cmd := range commands {
 			if !cmd.internal {
 				fmt.Fprintf(&b, "  %-48s %s\n", strings.TrimSpace(cmd.name+" "+cmd.usage), cmd.summary)

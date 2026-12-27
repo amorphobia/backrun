@@ -12,6 +12,44 @@ import (
 	"github.com/amorphobia/backrun/internal/scheduler"
 )
 
+func TestEditedTask(t *testing.T) {
+	for _, tc := range []struct {
+		hadTrigger, wasEnabled, enable, wantTrigger bool
+	}{
+		{false, false, false, false},
+		{false, false, true, true},
+		{true, false, false, true},
+		{true, false, true, true},
+		{true, true, false, false},
+		{true, true, true, true},
+	} {
+		old := scheduler.Task{
+			Name: "Demo", Command: "D:\\tools\\backrun.exe", State: "Running",
+			HasLogon: tc.hadTrigger, Config: config.Config{Autostart: tc.wasEnabled, Description: "旧说明"},
+		}
+		cfg := config.Config{
+			Executable: "D:\\apps\\worker.exe", Arguments: []string{"", "a b"}, Autostart: tc.enable,
+			Environment: []config.EnvVar{{Name: "MODE", Value: "test"}},
+		}
+		want := old
+		want.Config, want.HasLogon = cfg, tc.wantTrigger
+		if got := editedTask(old, cfg); !reflect.DeepEqual(got, want) {
+			t.Errorf("edit %+v: got %+v, want %+v", tc, got, want)
+		}
+	}
+}
+
+func TestSaveConfigValidatesBeforeWrite(t *testing.T) {
+	s := &Service{Store: new(scheduler.Store)}
+	old := scheduler.Task{Name: "Demo", Config: config.Config{Executable: "D:\\apps\\worker.exe"}}
+	invalid := old.Config
+	invalid.RestartDelay = "-1s"
+	err := s.SaveConfig(old, invalid)
+	if err == nil || !strings.Contains(err.Error(), "restart-delay") {
+		t.Fatalf("invalid edit: %v", err)
+	}
+}
+
 func TestRepairOnlyMissing(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "new.exe")

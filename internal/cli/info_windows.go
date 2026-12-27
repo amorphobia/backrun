@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/amorphobia/backrun/internal/scheduler"
-	"golang.org/x/sys/windows"
+	"github.com/amorphobia/backrun/internal/winargs"
 )
 
 type taskInfo struct {
@@ -40,16 +40,7 @@ func historyText(t scheduler.Task) (string, string) {
 }
 
 func argumentText(args []string) string {
-	if len(args) == 0 {
-		return "（无）"
-	}
-	// ComposeCommandLine treats its first argument as the program name.
-	// Here every element is a target argument, including the first one.
-	quoted := make([]string, len(args))
-	for i, arg := range args {
-		quoted[i] = windows.EscapeArg(arg)
-	}
-	return strings.Join(quoted, " ")
+	return cmp.Or(winargs.Format(args), "（无）")
 }
 
 func describeTask(t scheduler.Task) taskInfo {

@@ -240,20 +240,28 @@ func (s *Store) save(b *batch, def *ole.IDispatch, t Task, flags int) error {
 	if err != nil {
 		return fmt.Errorf("已注册，回读失败: %w", err)
 	}
-	if !sameDefinition(check, t) {
+	if !check.SameDefinition(t) {
 		return fmt.Errorf("任务 %q 回读配置不一致，请检查任务定义", t.Name)
 	}
 	return nil
 }
 
-func sameDefinition(a, b Task) bool {
-	if len(a.Config.Arguments) == 0 {
-		a.Config.Arguments = nil
+// SameDefinition compares the saved settings, excluding transient run state and history.
+func (a Task) SameDefinition(b Task) bool {
+	return a.Name == b.Name && a.Command == b.Command && a.HasLogon == b.HasLogon && sameConfig(a.Config, b.Config)
+}
+
+func sameConfig(a, b config.Config) bool {
+	// XML does not distinguish empty lists from absent lists.
+	for _, c := range []*config.Config{&a, &b} {
+		if len(c.Arguments) == 0 {
+			c.Arguments = nil
+		}
+		if len(c.Environment) == 0 {
+			c.Environment = nil
+		}
 	}
-	if len(b.Config.Arguments) == 0 {
-		b.Config.Arguments = nil
-	}
-	return a.Name == b.Name && a.Command == b.Command && a.HasLogon == b.HasLogon && reflect.DeepEqual(a.Config, b.Config)
+	return reflect.DeepEqual(a, b)
 }
 
 func (s *Store) Update(old, next Task) error {
@@ -279,15 +287,15 @@ func (s *Store) update(old, next Task, requireStopped bool) error {
 	if err != nil {
 		return err
 	}
-	if !sameDefinition(current, old) {
-		return errors.New("任务已被其他进程修改，请重试")
+	if !current.SameDefinition(old) {
+		return errors.New("任务已被其他进程修改，请刷新后重试")
 	}
 	if requireStopped {
 		if err := current.RequireStopped(); err != nil {
 			return err
 		}
 	}
-	if sameDefinition(old, next) {
+	if old.SameDefinition(next) {
 		return nil
 	}
 	if old.Command != next.Command {
@@ -302,7 +310,7 @@ func (s *Store) update(old, next Task, requireStopped bool) error {
 		b.put(b.object(def, "RegistrationInfo"), "Description", c.Description)
 	}
 	a.Autostart, a.Description = c.Autostart, c.Description
-	if !reflect.DeepEqual(a, c) {
+	if !sameConfig(a, c) {
 		data, err := config.Encode(c)
 		if err != nil {
 			return err
@@ -341,6 +349,16 @@ func (s *Store) Stop(name string) error {
 }
 
 func (s *Store) Remove(name string) error {
+	return s.remove(name, nil)
+}
+
+// RemoveUnchanged prevents a dialog that stayed open while another process
+// replaced a task from deleting a definition the user has never seen.
+func (s *Store) RemoveUnchanged(original Task) error {
+	return s.remove(original.Name, &original)
+}
+
+func (s *Store) remove(name string, expected *Task) error {
 	var b batch
 	defer b.close()
 	reg := s.registered(&b, name)
@@ -350,6 +368,9 @@ func (s *Store) Remove(name string) error {
 	}
 	if err := t.RequireStopped(); err != nil {
 		return err
+	}
+	if expected != nil && !t.SameDefinition(*expected) {
+		return errors.New("任务已被其他进程修改，请刷新后重试")
 	}
 	b.call(s.folder, "DeleteTask", t.Name, 0)
 	return b.err

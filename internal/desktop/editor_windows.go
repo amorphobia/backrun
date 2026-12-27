@@ -1,0 +1,287 @@
+package desktop
+
+import (
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+
+	"github.com/amorphobia/backrun/internal/config"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+const (
+	pageBasic = iota
+	pageRestart
+	pageStreams
+	pageEnvironment
+)
+
+// Each rule owns a stable control identity, even when an earlier row is
+// deleted. A masked value is never sent to the renderer until revealed.
+type editorRule struct {
+	name, action, value string
+	reveal              bool
+}
+
+func (r *editorRule) setting() config.EnvVar {
+	if r.action == "屏蔽" {
+		return config.EnvVar{Name: r.name, Unset: true}
+	}
+	return config.EnvVar{Name: r.name, Value: r.value, Expand: r.action == "展开"}
+}
+
+type taskEditor struct {
+	originalName, name string
+	fixedName          bool
+	original, draft    config.Config
+	args               *argumentEditor
+	rules              []*editorRule
+	page               int
+}
+
+func newTaskEditor(name string, cfg config.Config) *taskEditor {
+	e := &taskEditor{
+		originalName: name, name: name, fixedName: name != "",
+		original: cfg, draft: cfg, args: newArgumentEditor(slices.Clone(cfg.Arguments)),
+	}
+	for _, v := range cfg.Environment {
+		action := "设置"
+		switch {
+		case v.Unset:
+			action = "屏蔽"
+		case v.Expand:
+			action = "展开"
+		}
+		e.rules = append(e.rules, &editorRule{name: v.Name, action: action, value: v.Value})
+	}
+	return e
+}
+
+func newImportEditor(name string, cfg config.Config) *taskEditor {
+	e := newTaskEditor(name, cfg)
+	e.fixedName = false
+	return e
+}
+
+func (e *taskEditor) dirty() bool {
+	if e.name != e.originalName || e.args.dirty() || !reflect.DeepEqual(e.draft, e.original) ||
+		len(e.rules) != len(e.original.Environment) {
+		return true
+	}
+	for i, r := range e.rules {
+		if r.setting() != e.original.Environment[i] {
+			return true
+		}
+	}
+	return false
+}
+
+// Build a detached snapshot. Resolve paths and validate durations with the
+// same functions used by add, before any scheduler work begins.
+func (e *taskEditor) result() (string, config.Config, error) {
+	fail := func(page int, err error) (string, config.Config, error) {
+		e.page = page
+		return "", config.Config{}, err
+	}
+	if err := config.ValidateName(e.name); err != nil {
+		return fail(pageBasic, err)
+	}
+	args, err := e.args.values()
+	if err != nil {
+		return fail(pageBasic, err)
+	}
+	d := e.draft
+	cfg, err := config.New(d.Executable, args)
+	if err != nil {
+		return fail(pageBasic, err)
+	}
+	// A valid path loaded from XML may deliberately retain its original
+	// spelling (including a trailing separator). Only resolve relative input.
+	if filepath.IsAbs(d.Executable) {
+		cfg.Executable = d.Executable
+	}
+	cfg.Autostart = d.Autostart
+	for _, opt := range []struct {
+		page       int
+		key, value string
+		path       *string
+	}{
+		{pageBasic, "description", d.Description, nil},
+		{pageBasic, "working-directory", d.WorkingDirectory, &cfg.WorkingDirectory},
+		{pageRestart, "restart", d.Restart, nil},
+		{pageRestart, "restart-delay", d.RestartDelay, nil},
+		{pageStreams, "stdin", d.Stdin, &cfg.Stdin},
+		{pageStreams, "stdout", d.Stdout, &cfg.Stdout},
+		{pageStreams, "stderr", d.Stderr, &cfg.Stderr},
+	} {
+		if opt.value == "" || opt.page == pageStreams && strings.EqualFold(opt.value, "NUL") {
+			continue
+		}
+		cfg, err = cfg.With(opt.key, &opt.value)
+		if err != nil {
+			return fail(opt.page, err)
+		}
+		if opt.path != nil && filepath.IsAbs(opt.value) {
+			*opt.path = opt.value
+		}
+	}
+	seen := make(map[string]int)
+	for i, r := range e.rules {
+		if err := config.ValidateEnvName(r.name); err != nil {
+			return fail(pageEnvironment, fmt.Errorf("第 %d 条规则无效，%w", i+1, err))
+		}
+		key := config.EnvNameKey(r.name)
+		if n := seen[key]; n != 0 {
+			return fail(pageEnvironment, fmt.Errorf("第 %d 条和第 %d 条环境变量规则重名，名称不区分大小写", n, i+1))
+		}
+		seen[key] = i + 1
+		cfg.Environment = append(cfg.Environment, r.setting())
+	}
+	if err := cfg.Validate(); err != nil {
+		return fail(pageEnvironment, err)
+	}
+	return e.name, cfg, nil
+}
+
+func (e *taskEditor) view(c *ui.Context, w *mygo.Window) {
+	tabs(c, &e.page, "基本设置", "重启策略", "标准流", "环境变量")
+	ui.Scroll(c.Key(e.page)).Grow(1).FillWidth().Padding(16).Gap(11).Children(func() {
+		switch e.page {
+		case pageBasic:
+			e.basic(c, w)
+		case pageRestart:
+			e.restart(c)
+		case pageStreams:
+			e.streams(c, w)
+		case pageEnvironment:
+			e.environment(c)
+		}
+	})
+}
+
+func editorField(c *ui.Context, label string, controls func()) {
+	ui.Row(c.Key(label)).FillWidth().Gap(8).Children(func() {
+		ui.Text(c, label).Width(74).Shrink(0)
+		controls()
+	})
+}
+
+func editorHint(c *ui.Context, text string) {
+	ui.Text(c, text).FillWidth().TextColor(c.Theme().TextMuted).FontSize(12)
+}
+
+func (e *taskEditor) basic(c *ui.Context, w *mygo.Window) {
+	editorField(c, "任务名称", func() {
+		field := ui.TextInput(c, &e.name).Label("任务名称").Grow(1).ReadOnly(e.fixedName)
+		if e.fixedName {
+			field.TextColor(c.Theme().TextMuted).Tooltip("已有任务不能重命名")
+		} else {
+			field.AutoFocus()
+		}
+	})
+	editorField(c, "任务说明", func() {
+		literalArea(c, &e.draft.Description).Label("任务说明").Placeholder("可选").Grow(1).MinHeight(30).Lines(1, 3)
+	})
+	editorPath(c, w, "目标程序", &e.draft.Executable, "程序文件路径")
+	editorPath(c, w, "工作目录", &e.draft.WorkingDirectory, "留空使用目标程序所在目录")
+	ui.Checkbox(c, &e.draft.Autostart, "登录时自动启动")
+	e.args.view(c)
+}
+
+func (e *taskEditor) restart(c *ui.Context) {
+	never := "never"
+	if e.original.Restart == "" {
+		never = "" // Preserve an omitted default after switching back.
+	}
+	editorField(c, "自动重启", func() {
+		ui.RadioGroup(c, func() {
+			ui.Radio(c, &e.draft.Restart, never, "从不")
+			ui.Radio(c, &e.draft.Restart, "on-failure", "失败时")
+			ui.Radio(c, &e.draft.Restart, "always", "始终")
+		}).Row().Gap(18).Label("自动重启")
+	})
+	editorField(c, "重启延迟", func() {
+		ui.TextInput(c, &e.draft.RestartDelay).Label("重启延迟").Placeholder("5s").Width(120)
+		ui.Text(c, "例如 500ms、10s 或 1m").TextColor(c.Theme().TextMuted)
+	})
+	editorHint(c, "延迟必须为正时长，留空使用默认的 5 秒。自动重启沿用本次启动时的配置。")
+}
+
+func (e *taskEditor) streams(c *ui.Context, w *mygo.Window) {
+	editorPath(c, w, "标准输入", &e.draft.Stdin, "NUL")
+	editorPath(c, w, "标准输出", &e.draft.Stdout, "NUL")
+	editorPath(c, w, "标准错误", &e.draft.Stderr, "NUL")
+	editorHint(c, "留空使用 NUL。浏览可选择已有文件。新日志请直接填写路径，并先创建父目录。")
+	editorHint(c, "标准输出和标准错误会追加到指定文件，可共用同一路径。")
+}
+
+func editorPath(c *ui.Context, w *mygo.Window, label string, path *string, hint string) {
+	editorField(c, label, func() {
+		ui.TextInput(c, path).Label(label).Placeholder(hint).Grow(1).Basis(0)
+		if ui.Button(c, "浏览…").Label("选择" + label).Width(70).Clicked() {
+			go pickEditorPath(w, label, *path, path)
+		}
+	})
+}
+
+// Native dialogs spin a nested message loop. Start them outside the render
+// pass and publish a successful choice back on the editor's UI thread.
+func pickEditorPath(w *mygo.Window, label, initial string, dst *string) {
+	opts := mygo.OpenDialogOptions{
+		Parent: w, Title: "选择" + label, DefaultPath: initial, Directory: label == "工作目录",
+	}
+	if label == "目标程序" {
+		opts.Filters = []mygo.FileFilter{
+			{Name: "可执行文件", Extensions: []string{"exe"}},
+			{Name: "所有文件", Extensions: []string{"*"}},
+		}
+	}
+	files, err := mygo.Dialog.Open(opts)
+	if err != nil {
+		mygo.Dialog.Message(mygo.MessageOptions{Parent: w, Type: mygo.MessageError, Message: "选择" + label + "失败", Detail: err.Error()})
+	} else if len(files) != 0 {
+		w.Update(func() { *dst = files[0] })
+	}
+}
+
+func (e *taskEditor) environment(c *ui.Context) {
+	ui.Row(c).FillWidth().Gap(8).Children(func() {
+		if ui.Button(c, "添加变量").Clicked() {
+			e.rules = append(e.rules, &editorRule{action: "设置", reveal: true})
+		}
+		ui.Text(c, "删除规则后恢复继承。变量值以明文保存，请勿存放凭据。").Grow(1).TextColor(c.Theme().TextMuted).FontSize(12)
+	})
+	if len(e.rules) == 0 {
+		editorHint(c, "尚未添加规则，程序将继承监管进程的环境。")
+		return
+	}
+	remove := -1
+	for i, r := range e.rules {
+		ui.Column(c.Key(r)).FillWidth().Gap(6).Children(func() {
+			ui.Row(c).FillWidth().Gap(7).Children(func() {
+				ui.TextInput(c, &r.name).Label("变量名").Placeholder("变量名").Grow(1).Basis(0)
+				ui.Select(c, &r.action, []string{"设置", "展开", "屏蔽"}).Label("变量操作").MinWidth(80).Width(90)
+				caption := "显示值"
+				if r.reveal {
+					caption = "隐藏值"
+				}
+				if ui.Button(c, caption).Disabled(r.action == "屏蔽").Width(76).Clicked() {
+					r.reveal = !r.reveal
+				}
+				if ui.Button(c, "删除").Width(60).Clicked() {
+					remove = i
+				}
+			})
+			if r.reveal && r.action != "屏蔽" {
+				literalArea(c, &r.value).Label("变量值").Placeholder("变量值，允许为空").FillWidth().MinHeight(30).Lines(1, 4)
+			}
+		})
+	}
+	if remove >= 0 {
+		e.rules = slices.Delete(e.rules, remove, remove+1)
+	}
+	editorHint(c, "设置保留原文。展开仅使用继承的环境替换一次 %变量名%。屏蔽会移除继承的变量。")
+}

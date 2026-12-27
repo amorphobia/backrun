@@ -1,7 +1,18 @@
-// Package desktop owns the no-argument UI. It does not open Task Scheduler.
+// Package desktop implements Backrun's no-argument Windows task manager.
 package desktop
 
 import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/scheduler"
+	"github.com/amorphobia/backrun/internal/taskfile"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -9,22 +20,258 @@ import (
 func Show() error {
 	mygo.App.SetMenu(nil)
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
-			Title:         "Backrun",
-			Width:         480,
-			Height:        168,
-			DisableResize: true,
-			Content:       ui.View(placeholder),
+		m := newManager()
+		m.window = mygo.NewWindow(mygo.WindowOptions{
+			Title: "Backrun", Width: 920, Height: 580, MinWidth: 720, MinHeight: 420,
+			Content: ui.View(m.view),
 		})
+		m.window.OnClose(func(e *mygo.CloseEvent) {
+			if m.editing || m.writing {
+				e.PreventDefault()
+			}
+		})
+		m.refresh("")
 	})
 	return mygo.App.Run()
 }
 
-func placeholder(c *ui.Context) {
-	ui.Column(c).Fill().Center().Gap(20).Children(func() {
-		ui.Text(c, "图形界面尚在开发中，请在终端运行 backrun --help。").FontSize(15)
-		if ui.PrimaryButton(c, "关闭").Width(96).Clicked() || c.Shortcut(0, ui.KeyEscape) {
-			mygo.App.Quit()
+// All fields belong to the UI thread. Workers receive immutable snapshots,
+// never a scheduler connection or a pointer into an editable form.
+type manager struct {
+	window                   *mygo.Window
+	tasks                    []scheduler.Task
+	list                     ui.ListState
+	selected, page           int
+	reveal, editing, writing bool
+	showArgs                 bool
+	checks                   []core.CheckResult
+	warnings                 []error
+	busy, message            string
+	loadErr                  error
+	refreshing               bool
+	refreshID                uint64
+	nextRefresh              time.Time
+	dispatch                 func(string, scheduler.Task)
+}
+
+func newManager() *manager {
+	m := &manager{selected: -1}
+	m.list.Selected = &m.selected
+	m.list.Label = func(i int) string { return m.tasks[i].Name }
+	// Dispatch outside the frame. Native dialogs can run a nested event loop.
+	m.dispatch = func(action string, t scheduler.Task) {
+		m.window.Update(func() {
+			if !m.window.IsDestroyed() && m.busy == "" && !m.editing {
+				m.perform(action, t)
+			}
+		})
+	}
+	return m
+}
+
+func (m *manager) current() scheduler.Task {
+	if m.selected >= 0 && m.selected < len(m.tasks) {
+		return m.tasks[m.selected]
+	}
+	return scheduler.Task{}
+}
+
+func (m *manager) setTasks(tasks []scheduler.Task, prefer string) {
+	old := m.current()
+	name := cmp.Or(prefer, old.Name)
+	m.tasks = tasks
+	index := slices.IndexFunc(tasks, func(t scheduler.Task) bool { return strings.EqualFold(t.Name, name) })
+	if index < 0 {
+		index = min(max(0, m.selected), len(tasks)-1)
+	}
+	m.selected = index
+	current := m.current()
+	if !current.SameDefinition(old) || prefer != "" {
+		m.checks, m.showArgs = nil, false
+	}
+	if current.Name != old.Name || prefer != "" {
+		m.reveal = true
+		m.page = 0
+	}
+}
+
+// Every COM session is opened, used and closed on one worker goroutine.
+func (m *manager) refresh(prefer string) {
+	// A save or control operation may finish during an earlier enumeration.
+	// Only the latest request can publish its snapshot and selection.
+	m.refreshID++
+	id := m.refreshID
+	m.refreshing = true
+	go func() {
+		var tasks []scheduler.Task
+		var warnings []error
+		s, err := core.Open("list", "")
+		if err == nil {
+			tasks, warnings, err = s.List()
+			s.Close()
 		}
+		m.window.Update(func() {
+			if id != m.refreshID || m.window.IsDestroyed() {
+				return
+			}
+			m.refreshing = false
+			m.nextRefresh = time.Now().Add(5 * time.Second)
+			m.loadErr = err
+			if err == nil {
+				m.warnings = warnings
+				m.setTasks(tasks, prefer)
+			}
+		})
+	}()
+}
+
+func (m *manager) perform(action string, t scheduler.Task) {
+	switch action {
+	case "refresh":
+		m.message, m.checks = "", nil
+		if !m.refreshing {
+			m.refresh("")
+		}
+	case "warnings":
+		if err := errors.Join(m.warnings...); err != nil {
+			_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: m.window, Type: mygo.MessageWarning,
+				Title: "Backrun", Message: "以下任务未能读取，已跳过", Detail: err.Error()})
+		}
+	case "add":
+		m.openEditor("新建任务", scheduler.Task{}, newTaskEditor("", config.Config{}))
+	case "edit":
+		m.openEditor("编辑任务 · "+t.Name, t, newTaskEditor(t.Name, t.Config))
+	case "import":
+		m.importXML()
+	case "export":
+		m.exportXML(t)
+	case "check":
+		m.busy = "正在检查运行条件…"
+		go func() {
+			report, err := core.Check(t, false)
+			m.window.Update(func() {
+				m.busy = ""
+				if m.window.IsDestroyed() {
+					return
+				}
+				if err != nil {
+					showError(m.window, err)
+					return
+				}
+				if m.current().SameDefinition(t) {
+					m.checks = report
+				}
+			})
+		}()
+	case "remove":
+		if confirm(m.window, "删除任务“"+t.Name+"”？", "只删除任务定义。程序、工作目录和日志文件会保留。", "删除") {
+			m.change(action, t)
+		}
+	case "start", "stop", "restart":
+		m.change(action, t)
+	}
+}
+
+func (m *manager) change(action string, t scheduler.Task) {
+	m.busy = "正在处理“" + t.Name + "”…"
+	m.writing = true
+	go func() {
+		s, err := core.Open(action, t.Name)
+		if err == nil {
+			if action == "remove" {
+				err = s.RemoveUnchanged(t)
+			} else {
+				_, err = s.ControlUnchanged(t, action)
+			}
+			s.Close()
+		}
+		m.window.Update(func() {
+			m.writing = false
+			m.busy = ""
+			if m.window.IsDestroyed() {
+				return
+			}
+			m.message = ""
+			if err != nil {
+				showError(m.window, err)
+			} else {
+				m.message = t.Name + " · " + map[string]string{"remove": "已删除", "start": "已请求启动", "stop": "已停止", "restart": "已请求重启"}[action]
+			}
+			m.checks = nil
+			m.refresh("")
+		})
+	}()
+}
+
+func showError(w *mygo.Window, err error) {
+	_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: w, Title: "Backrun", Type: mygo.MessageError, Message: err.Error(), Buttons: []string{"确定"}})
+}
+
+func confirm(w *mygo.Window, message, detail, action string) bool {
+	r, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Parent: w, Title: "Backrun", Type: mygo.MessageWarning, Message: message, Detail: detail,
+		Buttons: []string{action, "取消"}, DefaultButton: 1, CancelButton: 1,
 	})
+	return err == nil && r.Button == 0
+}
+
+var xmlFilter = []mygo.FileFilter{{Name: "Backrun XML", Extensions: []string{"xml"}}}
+
+func (m *manager) importXML() {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: m.window, Title: "导入 Backrun 任务", Filters: xmlFilter})
+	if err != nil {
+		showError(m.window, err)
+		return
+	}
+	if len(paths) == 0 {
+		return
+	}
+	m.busy = "正在读取 XML…"
+	go func() {
+		name, cfg, err := taskfile.Read(paths[0], nil)
+		m.window.Update(func() {
+			m.busy = ""
+			if m.window.IsDestroyed() {
+				return
+			}
+			if err != nil {
+				showError(m.window, err)
+				return
+			}
+			m.openEditor("导入任务 · 请核对配置", scheduler.Task{}, newImportEditor(name, cfg))
+		})
+	}()
+}
+
+func (m *manager) exportXML(t scheduler.Task) {
+	if !confirm(m.window, "导出“"+t.Name+"”的配置？", "XML 包含完整启动参数和环境变量明文，请妥善保管。", "继续") {
+		return
+	}
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: m.window, Title: "导出 Backrun 任务", DefaultPath: t.Name + ".xml", Filters: xmlFilter})
+	if err != nil {
+		showError(m.window, err)
+		return
+	}
+	if path == "" {
+		return
+	}
+	m.busy = "正在导出 XML…"
+	m.writing = true
+	go func() {
+		data, err := config.EncodeExport(t.Name, t.Config)
+		if err == nil {
+			err = taskfile.Write(path, data, true)
+		}
+		m.window.Update(func() {
+			m.busy, m.writing = "", false
+			if m.window.IsDestroyed() {
+				return
+			}
+			if err != nil {
+				showError(m.window, err)
+				return
+			}
+			m.message = fmt.Sprintf("已导出到 %s", path)
+		})
+	}()
 }

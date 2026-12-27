@@ -6,12 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
 	"github.com/amorphobia/backrun/internal/scheduler"
-	"golang.org/x/sys/windows"
+	"github.com/amorphobia/backrun/internal/taskfile"
 )
 
 func exportTask(r Request, t scheduler.Task, out io.Writer) error {
@@ -23,82 +22,18 @@ func exportTask(r Request, t scheduler.Task, out io.Writer) error {
 		_, err = out.Write(data)
 		return err
 	}
-	if err := saveExport(r.File, data, r.Force); err != nil {
+	if err := taskfile.Write(r.File, data, r.Force); err != nil {
+		if !r.Force && errors.Is(err, os.ErrExist) {
+			err = errors.New("文件已存在，如需覆盖请使用 --force")
+		}
 		return fmt.Errorf("导出到 %q 失败: %w", r.File, err)
 	}
 	_, err = fmt.Fprintf(out, "已将 %s 导出到 %s\n", t.Name, r.File)
 	return err
 }
 
-// Publish a complete file in one move. The default move also fails if
-// another writer created the destination while we were writing.
-func saveExport(path string, data []byte, force bool) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".backrun-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	from, err := windows.UTF16PtrFromString(f.Name())
-	if err != nil {
-		return err
-	}
-	to, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return err
-	}
-	var flags uint32
-	if force {
-		flags = windows.MOVEFILE_REPLACE_EXISTING
-	}
-	err = windows.MoveFileEx(from, to, flags)
-	if !force && errors.Is(err, os.ErrExist) {
-		return errors.New("文件已存在，如需覆盖请使用 --force")
-	}
-	return err
-}
-
-func readImport(file string, in io.Reader) (string, config.Config, error) {
-	var base string
-	if file == "-" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return "", config.Config{}, err
-		}
-		base = cwd
-	} else {
-		path, err := filepath.Abs(file)
-		if err != nil {
-			return "", config.Config{}, err
-		}
-		f, err := os.Open(path)
-		if err != nil {
-			return "", config.Config{}, err
-		}
-		defer f.Close()
-		base, in = filepath.Dir(path), f
-	}
-	// Bound memory even for a pipe with no EOF. Never decode a truncated file.
-	const maxSize = 16 << 20
-	data, err := io.ReadAll(io.LimitReader(in, maxSize+1))
-	if err != nil {
-		return "", config.Config{}, fmt.Errorf("读取 XML 失败: %w", err)
-	}
-	if len(data) > maxSize {
-		return "", config.Config{}, errors.New("单个任务的 XML 不能超过 16 MiB")
-	}
-	return config.DecodeExport(data, base)
-}
-
 func importTask(r Request, in io.Reader, out io.Writer) error {
-	name, c, err := readImport(r.File, in)
+	name, c, err := taskfile.Read(r.File, in)
 	if err != nil {
 		return err
 	}

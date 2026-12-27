@@ -1,0 +1,126 @@
+package desktop
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/scheduler"
+	"github.com/egoist/mygo/ui"
+)
+
+func exampleTasks() []scheduler.Task {
+	result := uint32(0)
+	cfg := config.Config{Description: "同步工作目录与本地归档", Executable: "D:\\Apps\\Sync\\sync.exe",
+		Autostart: true, Arguments: []string{"--profile", "Work Files", "--verbose", ""},
+		Environment: []config.EnvVar{{Name: "MODE", Value: "private-setting"}, {Name: "PATH", Value: "%PATH%;D:\\bin", Expand: true}},
+		Restart:     "on-failure", Stdout: "D:\\Logs\\sync.log"}
+	return []scheduler.Task{
+		{Name: "资料同步", State: "Running", Config: cfg, Command: "D:\\Tools\\backrun.exe", LastRun: "2026-12-27 09:12:06", LastResult: &result},
+		{Name: "日志归档", State: "Ready", Config: config.Config{Executable: "C:\\Tools\\Archive\\archive.exe"}},
+	}
+}
+
+func TestManagerSelection(t *testing.T) {
+	m := newManager()
+	tasks := exampleTasks()
+	m.setTasks(tasks, "")
+	m.page = 1
+	m.setTasks([]scheduler.Task{tasks[1], tasks[0]}, "")
+	if m.selected != 1 || m.page != 1 {
+		t.Fatal("refresh lost selection")
+	}
+	m.checks = []core.CheckResult{{Key: "executable"}}
+	m.showArgs = true
+	changed := tasks[0]
+	changed.Config.Arguments = []string{"private"}
+	m.setTasks([]scheduler.Task{changed, tasks[1]}, "")
+	if m.showArgs || m.checks != nil || m.page != 1 {
+		t.Fatal("new definition retained sensitive preview or stale check")
+	}
+	m.showArgs = true
+	m.setTasks(tasks, "日志归档")
+	if m.selected != 1 || m.page != 0 || m.showArgs {
+		t.Fatal("new selection did not reset detail state")
+	}
+	m.setTasks(tasks[:1], "")
+	if m.selected != 0 {
+		t.Fatal("removed task still selected")
+	}
+	m.setTasks(nil, "")
+	if m.selected != -1 || m.current().Name != "" {
+		t.Fatal("stale selection in empty list")
+	}
+}
+
+func TestTaskWindow(t *testing.T) {
+	for _, modern := range []bool{true, false} {
+		m := newManager()
+		var action, name string
+		m.dispatch = func(a string, t scheduler.Task) { action, name = a, t.Name }
+		tt := ui.NewTester(func(c *ui.Context) { applyTheme(c, modern); m.content(c) }, 850, 510)
+		click := func(label string) {
+			t.Helper()
+			if err := tt.Click(label); err != nil {
+				t.Fatalf("click %q (modern %t): %v; %v", label, modern, err, tt.Texts())
+			}
+		}
+		if !tt.HasText("还没有任务") {
+			t.Fatal(tt.Texts())
+		}
+		click("新建任务")
+		if action != "add" {
+			t.Error(action)
+		}
+		m.setTasks(exampleTasks(), "")
+		tt.Frame()
+		click("停止")
+		if action != "stop" || name != "资料同步" {
+			t.Errorf("action %s %s", action, name)
+		}
+		click("启动配置")
+		allText := strings.Join(tt.Texts(), " ")
+		if !strings.Contains(allText, "MODE") || strings.Contains(allText, "private-setting") || strings.Contains(allText, "Work Files") {
+			t.Errorf("unexpected detail %s", allText)
+		}
+		click("显示")
+		if !tt.HasText(formatArguments(exampleTasks()[0].Config.Arguments)) {
+			t.Fatal("arguments missing", tt.Texts())
+		}
+		click("日志归档")
+		if m.current().Name != "日志归档" || m.showArgs {
+			t.Fatal("selection", m.selected, m.showArgs)
+		}
+		click("启动")
+		if action != "start" || name != "日志归档" {
+			t.Errorf("action %s %s", action, name)
+		}
+		click("编辑…")
+		if action != "edit" || name != "日志归档" {
+			t.Errorf("action %s %s", action, name)
+		}
+		click("运行检查")
+		click("检查运行条件")
+		if action != "check" {
+			t.Error(action)
+		}
+		m.checks = []core.CheckResult{{Key: "executable", Level: "error", Message: "不存在"}}
+		tt.Frame()
+		if !tt.HasText("不存在") {
+			t.Fatal(tt.Texts())
+		}
+		tt.SetSize(704, 380)
+		tt.SetDark(true)
+		tt.Key(0, ui.KeyF5)
+		if action != "refresh" {
+			t.Error(action)
+		}
+		m.loadErr = errors.New("调度器连接失败")
+		tt.Frame()
+		if !tt.HasText("无法读取任务") || tt.HasText("启动") {
+			t.Fatal(tt.Texts())
+		}
+	}
+}

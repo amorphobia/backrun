@@ -4,15 +4,14 @@ import (
 	"bytes"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
-	"testing/iotest"
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/scheduler"
+	"github.com/amorphobia/backrun/internal/taskfile"
 )
 
 func TestTransferOptions(t *testing.T) {
@@ -49,56 +48,6 @@ func TestTransferOptions(t *testing.T) {
 	}
 }
 
-func TestSaveExport(t *testing.T) {
-	dir := t.TempDir()
-	file := filepath.Join(dir, "备份 A.xml")
-	if err := saveExport(file, []byte("original"), false); err != nil {
-		t.Fatal(err)
-	}
-	if err := saveExport(file, []byte("unwanted"), false); err == nil || !strings.Contains(err.Error(), "--force") {
-		t.Fatalf("missing conflict error: %v", err)
-	}
-	if data, err := os.ReadFile(file); err != nil || string(data) != "original" {
-		t.Fatalf("original lost: %q, %v", data, err)
-	}
-	if err := saveExport(file, []byte("updated"), true); err != nil {
-		t.Fatal(err)
-	}
-	if data, err := os.ReadFile(file); err != nil || string(data) != "updated" {
-		t.Fatalf("replacement failed: %q, %v", data, err)
-	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
-		t.Fatalf("unexpected temporary files: %v, %v", entries, err)
-	}
-}
-
-func TestImportBasesAndReadErrors(t *testing.T) {
-	const xml = `<BackrunTask xmlns="urn:backrun:export" version="1"><Name>demo</Name><Process><Executable>.\demo.exe</Executable></Process></BackrunTask>`
-	dir := t.TempDir()
-	file := filepath.Join(dir, "demo.xml")
-	if err := os.WriteFile(file, []byte(xml), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for path, base := range map[string]string{file: dir, "-": cwd} {
-		var input io.Reader = iotest.ErrReader(io.ErrUnexpectedEOF)
-		if path == "-" {
-			input = strings.NewReader(xml)
-		}
-		name, c, err := readImport(path, input)
-		if err != nil || name != "demo" || c.Executable != filepath.Join(base, "demo.exe") {
-			t.Fatalf("%s: %q, %+v, %v", path, name, c, err)
-		}
-	}
-	bad := io.MultiReader(strings.NewReader(xml), iotest.ErrReader(io.ErrUnexpectedEOF))
-	if _, _, err := readImport("-", bad); !errors.Is(err, io.ErrUnexpectedEOF) {
-		t.Fatalf("lost read failure after XML: %v", err)
-	}
-}
-
 func TestTransferOutput(t *testing.T) {
 	task := scheduler.Task{Name: "Demo", Command: `C:\backrun.exe`, Config: config.Config{
 		Executable: `C:\app.exe`, Arguments: []string{"private-arg", ""},
@@ -116,7 +65,7 @@ func TestTransferOutput(t *testing.T) {
 	if err := exportTask(r, task, &out); err != nil {
 		t.Fatal(err)
 	}
-	name, got, err := readImport("-", &out)
+	name, got, err := taskfile.Read("-", &out)
 	if err != nil || name != task.Name || !reflect.DeepEqual(got, task.Config) {
 		t.Fatalf("unusable stdout: %q, %+v, %v", name, got, err)
 	}
@@ -125,5 +74,13 @@ func TestTransferOutput(t *testing.T) {
 	defer writer.Close()
 	if err := exportTask(r, task, writer); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("lost write failure: %v", err)
+	}
+
+	r.File = filepath.Join(t.TempDir(), "task.xml")
+	if err := exportTask(r, task, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := exportTask(r, task, io.Discard); err == nil || !strings.Contains(err.Error(), "--force") {
+		t.Fatalf("missing conflict error: %v", err)
 	}
 }

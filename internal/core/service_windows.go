@@ -1,4 +1,4 @@
-// Package core coordinates operations shared by the CLI and future GUI.
+// Package core coordinates operations shared by the CLI and GUI.
 package core
 
 import (
@@ -82,6 +82,23 @@ func (s *Service) Add(name string, c config.Config) error {
 	return s.Create(task)
 }
 
+// SaveConfig uses the snapshot from when the editor opened. Store.Update
+// compares it with the current registration before writing the whole edit.
+func (s *Service) SaveConfig(original scheduler.Task, cfg config.Config) error {
+	return s.Update(original, editedTask(original, cfg))
+}
+
+func editedTask(original scheduler.Task, cfg config.Config) scheduler.Task {
+	next := original
+	next.Config = cfg
+	// A disabled logon trigger and no trigger both mean Autostart=false.
+	// Preserve the distinction when changing unrelated fields.
+	if original.Config.Autostart != cfg.Autostart {
+		next.HasLogon = cfg.Autostart
+	}
+	return next
+}
+
 func (s *Service) Configure(name, key string, value *string) error {
 	old, err := s.Get(name)
 	if err != nil {
@@ -155,9 +172,22 @@ func Run(name string) uint32 {
 }
 
 func (s *Service) Control(name, command string) (string, error) {
+	return s.control(name, command, nil)
+}
+
+// ControlUnchanged acts on the registration shown to the user. A task with
+// the same name may now point at a different program.
+func (s *Service) ControlUnchanged(original scheduler.Task, command string) (string, error) {
+	return s.control(original.Name, command, &original)
+}
+
+func (s *Service) control(name, command string, expected *scheduler.Task) (string, error) {
 	t, err := s.Get(name)
 	if err != nil {
 		return "", err
+	}
+	if expected != nil && !t.SameDefinition(*expected) {
+		return "", errors.New("任务已被其他进程修改，请刷新后重试")
 	}
 	if t.State == "Unknown" {
 		return "", errors.New("调度器状态未知，无法安全启停")

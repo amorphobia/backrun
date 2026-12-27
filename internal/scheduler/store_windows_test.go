@@ -4,8 +4,35 @@ import (
 	"testing"
 	"time"
 
+	"github.com/amorphobia/backrun/internal/config"
 	"golang.org/x/sys/windows"
 )
+
+func TestSameDefinitionForEdit(t *testing.T) {
+	original := Task{Name: "Demo", Command: "D:\\tools\\backrun.exe", State: "Ready"}
+	current := original
+	current.State, current.instances = "Running", 1
+	current.LastRun, current.LastResult = "2026-12-27 12:00:00", new(uint32)
+	current.Config.Arguments, current.Config.Environment = []string{}, []config.EnvVar{}
+	if !original.SameDefinition(current) {
+		t.Fatal("running state, history or empty XML lists invalidated the snapshot")
+	}
+	for field, change := range map[string]func(*Task){
+		"name":        func(t *Task) { t.Name = "demo" },
+		"supervisor":  func(t *Task) { t.Command = "D:\\other\\backrun.exe" },
+		"trigger":     func(t *Task) { t.HasLogon = true },
+		"autostart":   func(t *Task) { t.Config.Autostart = true },
+		"description": func(t *Task) { t.Config.Description = "new" },
+		"arguments":   func(t *Task) { t.Config.Arguments = []string{""} },
+		"environment": func(t *Task) { t.Config.Environment = []config.EnvVar{{Name: "MODE"}} },
+	} {
+		changed := current
+		change(&changed)
+		if original.SameDefinition(changed) {
+			t.Errorf("missed concurrent change to %s", field)
+		}
+	}
+}
 
 func TestRequireStopped(t *testing.T) {
 	for _, state := range []string{"Ready", "Disabled", "Running", "Queued", "Unknown", ""} {

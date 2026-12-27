@@ -1,0 +1,346 @@
+package desktop
+
+import (
+	"cmp"
+	"fmt"
+	"strings"
+
+	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/scheduler"
+	"github.com/egoist/mygo/ui"
+)
+
+func (m *manager) view(c *ui.Context) {
+	applyTheme(c, isModern())
+	m.content(c)
+}
+
+func (m *manager) content(c *ui.Context) {
+	if !m.nextRefresh.IsZero() && !m.refreshing && !m.editing && m.busy == "" && c.WindowActive() && !c.WindowHidden() {
+		if wait := m.nextRefresh.Sub(c.Now()); wait > 0 {
+			c.After(wait)
+		} else {
+			m.refresh("")
+		}
+	}
+	if m.busy == "" && !m.editing {
+		switch {
+		case c.Shortcut(0, ui.KeyF5):
+			m.dispatch("refresh", scheduler.Task{})
+		case c.Shortcut(ui.Ctrl, ui.KeyN) && m.loadErr == nil:
+			m.dispatch("add", scheduler.Task{})
+		}
+	}
+	ui.Column(c).Fill().Children(func() {
+		ui.Row(c).Grow(1).FillWidth().AlignItems(ui.Stretch).Padding(10, 12, 0, 12).Gap(13).Children(func() {
+			m.sidebar(c)
+			if selected := m.current(); selected.Name != "" && m.loadErr == nil {
+				m.details(c, selected)
+			} else {
+				m.empty(c)
+			}
+		})
+		m.statusBar(c)
+	})
+}
+
+func (m *manager) sidebar(c *ui.Context) {
+	t := c.Theme()
+	width, _ := c.Size()
+	ui.Column(c).Width(min(320, max(225, width*0.265))).Shrink(0).Gap(9).Children(func() {
+		ui.Row(c).Gap(6).Shrink(0).Children(func() {
+			if ui.PrimaryButton(c, "新建任务").Height(30).Tooltip("Ctrl+N").Disabled(m.busy != "" || m.loadErr != nil).Clicked() {
+				m.dispatch("add", scheduler.Task{})
+			}
+			if ui.Button(c, "导入…").Height(30).Tooltip("从 Backrun XML 新建任务").Disabled(m.busy != "" || m.loadErr != nil).Clicked() {
+				m.dispatch("import", scheduler.Task{})
+			}
+			ui.Spacer(c)
+			if ui.Button(c, "刷新").Height(30).Tooltip("F5").Disabled(m.busy != "").Clicked() {
+				m.dispatch("refresh", scheduler.Task{})
+			}
+		})
+		rail := ui.Column(c).Grow(1).FillWidth()
+		if t.Radius == 0 {
+			rail.Border(1, t.Border).Background(paper(c))
+		}
+		rail.Children(func() {
+			ui.Row(c).Height(31).Padding(0, 10).Shrink(0).Children(func() {
+				ui.Text(c, "任务名称").TextColor(t.TextMuted).Grow(1)
+				ui.Text(c, "状态").Width(58).TextAlign(ui.Center).TextColor(t.TextMuted)
+			})
+			if t.Radius == 0 {
+				ui.Divider(c)
+			}
+			if m.loadErr != nil || len(m.tasks) == 0 {
+				return
+			}
+			if m.reveal {
+				m.list.ScrollIntoView(m.selected)
+				m.reveal = false
+			}
+			list := ui.List(c, &m.list, len(m.tasks)).Grow(1).FillWidth().Label("任务列表")
+			list.Rows(func(row ui.ListRow) {
+				taskRow(row, m.tasks[row.Index])
+			})
+			if list.Changed() {
+				m.checks, m.showArgs = nil, false
+			}
+			if list.Submitted() && m.busy == "" {
+				if t := m.current(); t.Name != "" {
+					m.dispatch("edit", t)
+				}
+			}
+		})
+	})
+}
+
+func taskRow(row ui.ListRow, task scheduler.Task) {
+	c := row.Context
+	t := c.Theme()
+	selected := row.Selected()
+	nameColor, stateColor := t.Text, t.TextMuted
+	if task.Active() {
+		stateColor = t.Success
+	}
+	r := ui.Row(c).FillWidth().MinHeight(33).Padding(4, 10)
+	if selected {
+		if t.Radius > 0 && !c.Preferences().HighContrast {
+			r.Background(t.SurfacePressed).Radius(t.Radius).Padding(4, 10, 4, 0)
+		} else {
+			nameColor, stateColor = t.AccentText, t.AccentText
+		}
+	}
+	r.Children(func() {
+		if selected && t.Radius > 0 && !c.Preferences().HighContrast {
+			ui.Box(c).Width(3).Height(17).Radius(2).Background(t.Accent).Margin(0, 7, 0, 0)
+		}
+		ui.Text(c, task.Name).Grow(1).Basis(0).SingleLine().TextColor(nameColor).Tooltip(task.Name)
+		ui.Text(c, stateText(task)).Width(58).TextAlign(ui.Center).TextColor(stateColor).FontSize(12)
+	})
+}
+
+func stateText(t scheduler.Task) string {
+	switch {
+	case t.State == "Queued":
+		return "排队中"
+	case t.Active():
+		return "运行中"
+	case t.State == "Ready":
+		return "已停止"
+	case t.State == "Disabled":
+		return "已禁用"
+	default:
+		return "未知"
+	}
+}
+
+func (m *manager) empty(c *ui.Context) {
+	t := c.Theme()
+	title, detail := "还没有任务", "点击左侧的“新建任务”或从 XML 导入。"
+	switch {
+	case m.loadErr != nil:
+		title, detail = "无法读取任务", m.loadErr.Error()+"。请检查任务计划程序后刷新。"
+	case m.refreshing:
+		title, detail = "正在读取任务…", ""
+	case len(m.warnings) > 0:
+		title, detail = "没有可管理的任务", "部分任务未能读取，点击下方的提示查看原因。"
+	}
+	ui.Column(c).Grow(1).Basis(0).Background(paper(c)).Border(1, t.Border).Radius(t.Radius).Padding(22).Center().Gap(10).Children(func() {
+		ui.Text(c, title).FontWeight(600).FontSize(17)
+		ui.Text(c, detail).TextColor(t.TextMuted).TextAlign(ui.Center)
+	})
+}
+
+func (m *manager) details(c *ui.Context, task scheduler.Task) {
+	t := c.Theme()
+	idle := m.busy == ""
+	panel := ui.Column(c.Key(task.Name)).Grow(1).Basis(0)
+	if t.Radius > 0 {
+		panel.Background(paper(c)).Border(1, t.Border).Radius(7).Padding(13, 17, 0, 17)
+	}
+	panel.Children(func() {
+		ui.Row(c).Gap(7).Margin(0, 0, 9, 0).Shrink(0).Children(func() {
+			ui.Text(c, task.Name).FontSize(18).FontWeight(600).SingleLine().Tooltip(task.Name)
+			state := ui.Text(c, stateText(task)).Shrink(0).TextColor(t.TextMuted)
+			if task.Active() {
+				state.TextColor(t.Success)
+			}
+			ui.Spacer(c)
+			canRun := task.State == "Ready" || task.State == "Running" || task.State == "Queued"
+			for _, op := range []struct {
+				label, command string
+				enabled        bool
+			}{
+				{"启动", "start", canRun && !task.Active()},
+				{"停止", "stop", task.Active() && task.State != "Unknown"},
+				{"重启", "restart", canRun && task.Active()},
+			} {
+				if ui.Button(c, op.label).Shrink(0).Width(58).Height(30).Disabled(!idle || !op.enabled).Clicked() {
+					m.dispatch(op.command, task)
+				}
+			}
+		})
+		if task.Config.Description != "" {
+			ui.Text(c, task.Config.Description).TextColor(t.TextMuted).MaxLines(2).Tooltip(task.Config.Description).Margin(0, 0, 10, 0)
+		}
+		tabs(c, &m.page, "概览", "启动配置", "运行检查")
+		body := ui.Scroll(c.Key(m.page)).Grow(1).FillWidth().Padding(7, 1)
+		if t.Radius == 0 {
+			body.Background(paper(c)).Border(1, t.Border).Padding(9, 15)
+		}
+		body.Children(func() {
+			switch m.page {
+			case 0:
+				overview(c, task)
+			case 1:
+				m.process(c, task)
+			case 2:
+				m.checkPage(c, task)
+			}
+		})
+		ui.Row(c).Gap(7).Padding(11, 0).Shrink(0).Children(func() {
+			if ui.PrimaryButton(c, "编辑…").Height(30).MinWidth(76).Disabled(!idle).Clicked() {
+				m.dispatch("edit", task)
+			}
+			if ui.Button(c, "导出…").Height(30).MinWidth(76).Disabled(!idle).Clicked() {
+				m.dispatch("export", task)
+			}
+			ui.Spacer(c)
+			remove := ui.Button(c, "删除…").Height(30).MinWidth(76).Disabled(!idle || task.RequireStopped() != nil)
+			if task.RequireStopped() != nil {
+				remove.Tooltip("请先停止任务")
+			}
+			if remove.Clicked() {
+				m.dispatch("remove", task)
+			}
+		})
+	})
+}
+
+func property(c *ui.Context, label, value string) {
+	ui.Row(c).FillWidth().Padding(8, 0).Gap(8).AlignItems(ui.Start).Children(func() {
+		ui.Text(c, label).Width(82).Shrink(0).TextColor(c.Theme().TextMuted)
+		ui.Text(c, value).Grow(1).Basis(0).Selectable()
+	})
+}
+
+func overview(c *ui.Context, task scheduler.Task) {
+	cfg := task.Config
+	property(c, "目标程序", cfg.Executable)
+	property(c, "工作目录", cfg.Directory())
+	auto := "关闭"
+	if cfg.Autostart {
+		auto = "开启"
+	}
+	property(c, "登录自启", auto)
+	policy := "从不"
+	if cfg.Policy() != "never" {
+		policy = map[string]string{"on-failure": "失败时", "always": "始终"}[cfg.Policy()] + "，延迟 " + cfg.Delay().String()
+	}
+	property(c, "自动重启", policy)
+	ui.Divider(c)
+	property(c, "上次运行", cmp.Or(task.LastRun, "未知"))
+	result := "未知"
+	if task.LastResult != nil {
+		result = fmt.Sprintf("%d (0x%08X)", *task.LastResult, *task.LastResult)
+	}
+	property(c, "上次结果", result)
+	property(c, "监管程序", task.Command)
+}
+
+func (m *manager) process(c *ui.Context, task scheduler.Task) {
+	cfg := task.Config
+	ui.Row(c).FillWidth().Gap(8).Padding(6, 0).Children(func() {
+		ui.Text(c, "启动参数").Width(82).TextColor(c.Theme().TextMuted)
+		ui.Text(c, fmt.Sprintf("%d 个参数", len(cfg.Arguments)))
+		if len(cfg.Arguments) > 0 {
+			action := "显示"
+			if m.showArgs {
+				action = "隐藏"
+			}
+			if ui.Button(c, action).Clicked() {
+				m.showArgs = !m.showArgs
+			}
+		}
+	})
+	if m.showArgs && len(cfg.Arguments) > 0 {
+		ui.Text(c, formatArguments(cfg.Arguments)).Selectable().FillWidth().Padding(5, 0, 10, 0)
+	}
+	property(c, "环境变量", environmentText(cfg.Environment))
+	ui.Divider(c)
+	property(c, "标准输入", cmp.Or(cfg.Stdin, "NUL"))
+	property(c, "标准输出", cmp.Or(cfg.Stdout, "NUL"))
+	property(c, "标准错误", cmp.Or(cfg.Stderr, "NUL"))
+	property(c, "计划任务", `\Backrun\`+task.Name)
+}
+
+func environmentText(rules []config.EnvVar) string {
+	if len(rules) == 0 {
+		return "继承"
+	}
+	var labels []string
+	for _, v := range rules {
+		action := "设置"
+		if v.Expand {
+			action = "展开"
+		} else if v.Unset {
+			action = "屏蔽"
+		}
+		labels = append(labels, v.Name+"（"+action+"）")
+	}
+	return strings.Join(labels, "、")
+}
+
+func (m *manager) checkPage(c *ui.Context, t scheduler.Task) {
+	theme := c.Theme()
+	ui.Row(c).Gap(9).Padding(5, 0).Children(func() {
+		if ui.Button(c, "检查运行条件").Disabled(m.busy != "").Clicked() {
+			m.dispatch("check", t)
+		}
+		ui.Text(c, "只读检查，不启动程序").TextColor(theme.TextMuted)
+	})
+	for _, r := range m.checks {
+		ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Start).Padding(7, 0).Children(func() {
+			key := map[string]string{"definition": "任务定义", "supervisor": "监管程序", "executable": "目标程序", "working-directory": "工作目录", "stdin": "标准输入", "stdout": "标准输出", "stderr": "标准错误"}[r.Key]
+			ui.Text(c, key).Width(72).TextColor(theme.TextMuted)
+			label, color := "正常", theme.Success
+			switch r.Level {
+			case "error":
+				label, color = "错误", theme.Danger
+			case "warning":
+				label, color = "警告", theme.Warning
+			}
+			ui.Text(c, label).TextColor(color).Width(40)
+			ui.Column(c).Grow(1).Basis(0).Children(func() {
+				ui.Text(c, r.Message).Selectable()
+				if r.Path != "" && r.Path != "NUL" {
+					ui.Text(c, r.Path).TextColor(theme.TextMuted).FontSize(12).Selectable()
+				}
+			})
+		})
+	}
+}
+
+func (m *manager) statusBar(c *ui.Context) {
+	t := c.Theme()
+	ui.Row(c).Shrink(0).Gap(14).Padding(6, 15).MinHeight(32).Children(func() {
+		count := 0
+		for _, task := range m.tasks {
+			if task.Active() {
+				count++
+			}
+		}
+		if m.loadErr == nil {
+			ui.Text(c, fmt.Sprintf("%d 个任务    %d 个运行中", len(m.tasks), count)).FontSize(12).TextColor(t.TextMuted)
+			if len(m.warnings) > 0 && ui.Button(c, fmt.Sprintf("已跳过 %d 项", len(m.warnings))).Clicked() {
+				m.dispatch("warnings", scheduler.Task{})
+			}
+		}
+		text := cmp.Or(m.busy, m.message, "就绪")
+		if m.loadErr != nil {
+			text = "读取失败"
+		}
+		ui.Text(c, text).Grow(1).Basis(0).SingleLine().TextAlign(ui.End).TextColor(t.TextMuted).FontSize(12).Tooltip(text)
+	})
+}
