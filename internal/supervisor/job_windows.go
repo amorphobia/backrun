@@ -6,13 +6,14 @@ import (
 	"unsafe"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/eventlog"
 	"golang.org/x/sys/windows"
 )
 
 // WinBase.h: ProcThreadAttributeValue(ProcThreadAttributeJobList, FALSE, TRUE, FALSE).
 const procThreadAttributeJobList = 0x0002000D
 
-func runOnce(c config.Config, env []uint16) (uint32, *failure) {
+func runOnce(c config.Config, env []uint16, log *events) (uint32, *failure) {
 	var std streams
 	defer std.close()
 	if f := std.prepare(c); f != nil {
@@ -23,7 +24,7 @@ func runOnce(c config.Config, env []uint16) (uint32, *failure) {
 	// Job handle. Task Scheduler terminating us also closes the last handle.
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
-		return 0, &failure{eventJob, "CreateJobObjectW", err}
+		return 0, &failure{eventlog.Job, "CreateJobObjectW", err}
 	}
 	defer windows.CloseHandle(job)
 	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
@@ -36,7 +37,7 @@ func runOnce(c config.Config, env []uint16) (uint32, *failure) {
 		uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits)))
 	pin.Unpin()
 	if err != nil {
-		return 0, &failure{eventJob, "SetInformationJobObject", err}
+		return 0, &failure{eventlog.Job, "SetInformationJobObject", err}
 	}
 
 	process, f := launch(c, std, job, env)
@@ -44,19 +45,20 @@ func runOnce(c config.Config, env []uint16) (uint32, *failure) {
 		return 0, f
 	}
 	defer windows.CloseHandle(process)
+	log.emit(eventlog.Started, "目标进程已启动")
 	if _, err := windows.WaitForSingleObject(process, windows.INFINITE); err != nil {
-		return 0, &failure{eventProcess, "WaitForSingleObject", err}
+		return 0, &failure{eventlog.Process, "WaitForSingleObject", err}
 	}
 	var code uint32
 	if err := windows.GetExitCodeProcess(process, &code); err != nil {
-		return 0, &failure{eventProcess, "GetExitCodeProcess", err}
+		return 0, &failure{eventlog.Process, "GetExitCodeProcess", err}
 	}
 	// A launcher may exit after handing off to a successor. A Job handle
 	// need not be signaled on natural completion, so query the live count.
 	for {
 		n, err := activeProcesses(job)
 		if err != nil {
-			return 0, &failure{eventJob, "QueryInformationJobObject", err}
+			return 0, &failure{eventlog.Job, "QueryInformationJobObject", err}
 		}
 		if n == 0 {
 			return code, nil
@@ -68,29 +70,29 @@ func runOnce(c config.Config, env []uint16) (uint32, *failure) {
 func launch(c config.Config, std streams, job windows.Handle, env []uint16) (windows.Handle, *failure) {
 	exe, err := windows.UTF16PtrFromString(c.Executable)
 	if err != nil {
-		return 0, &failure{eventConfig, "解析 Executable", err}
+		return 0, &failure{eventlog.Config, "解析 Executable", err}
 	}
 	cmd := windows.ComposeCommandLine(append([]string{c.Executable}, c.Arguments...))
 	args, err := windows.UTF16PtrFromString(cmd)
 	if err != nil {
-		return 0, &failure{eventConfig, "解析 Arguments", err}
+		return 0, &failure{eventlog.Config, "解析 Arguments", err}
 	}
 	dir, err := windows.UTF16PtrFromString(c.Directory())
 	if err != nil {
-		return 0, &failure{eventConfig, "解析 WorkingDirectory", err}
+		return 0, &failure{eventlog.Config, "解析 WorkingDirectory", err}
 	}
 
 	attrs, err := windows.NewProcThreadAttributeList(2)
 	if err != nil {
-		return 0, &failure{eventProcess, "InitializeProcThreadAttributeList", err}
+		return 0, &failure{eventlog.Process, "InitializeProcThreadAttributeList", err}
 	}
 	defer attrs.Delete()
 	if err := attrs.Update(procThreadAttributeJobList, unsafe.Pointer(&job), unsafe.Sizeof(job)); err != nil {
-		return 0, &failure{eventJob, "UpdateProcThreadAttribute(JOB_LIST)", err}
+		return 0, &failure{eventlog.Job, "UpdateProcThreadAttribute(JOB_LIST)", err}
 	}
 	size := uintptr(len(std.handles)) * unsafe.Sizeof(std.in)
 	if err := attrs.Update(windows.PROC_THREAD_ATTRIBUTE_HANDLE_LIST, unsafe.Pointer(&std.handles[0]), size); err != nil {
-		return 0, &failure{eventStream, "UpdateProcThreadAttribute(HANDLE_LIST)", err}
+		return 0, &failure{eventlog.Stream, "UpdateProcThreadAttribute(HANDLE_LIST)", err}
 	}
 	var si windows.StartupInfoEx
 	si.Cb = uint32(unsafe.Sizeof(si))
@@ -105,7 +107,7 @@ func launch(c config.Config, std streams, job windows.Handle, env []uint16) (win
 		block = &env[0]
 	}
 	if err := windows.CreateProcess(exe, args, nil, nil, true, flags, block, dir, &si.StartupInfo, &pi); err != nil {
-		return 0, &failure{eventProcess, "CreateProcessW", err}
+		return 0, &failure{eventlog.Process, "CreateProcessW", err}
 	}
 	defer windows.CloseHandle(pi.Thread)
 
@@ -118,12 +120,12 @@ func launch(c config.Config, std streams, job windows.Handle, env []uint16) (win
 	if err != nil {
 		windows.TerminateProcess(pi.Process, 1)
 		windows.CloseHandle(pi.Process)
-		return 0, &failure{eventJob, "确认 Job 成员", err}
+		return 0, &failure{eventlog.Job, "确认 Job 成员", err}
 	}
 	if _, err := windows.ResumeThread(pi.Thread); err != nil {
 		windows.TerminateProcess(pi.Process, 1)
 		windows.CloseHandle(pi.Process)
-		return 0, &failure{eventProcess, "ResumeThread", err}
+		return 0, &failure{eventlog.Process, "ResumeThread", err}
 	}
 	return pi.Process, nil
 }

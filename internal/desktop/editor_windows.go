@@ -241,6 +241,7 @@ func pickEditorPath(w *mygo.Window, label, initial string, dst *string) {
 	}
 	files, err := mygo.Dialog.Open(opts)
 	if err != nil {
+		reportGUIError("选择文件或目录", err)
 		mygo.Dialog.Message(mygo.MessageOptions{Parent: w, Type: mygo.MessageError, Message: "选择" + label + "失败", Detail: err.Error()})
 	} else if len(files) != 0 {
 		w.Update(func() { *dst = files[0] })

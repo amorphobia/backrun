@@ -72,7 +72,7 @@ func (d *editDialog) save() {
 	}
 	name, cfg, err := d.form.result()
 	if err != nil {
-		showError(d.window, err)
+		showError(d.window, "校验任务配置", err)
 		return
 	}
 	action := "edit"
@@ -96,7 +96,7 @@ func (d *editDialog) save() {
 				return
 			}
 			if err != nil {
-				showError(d.window, err)
+				showError(d.window, "保存任务配置", err)
 				return
 			}
 			d.window.Destroy()

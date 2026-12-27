@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/amorphobia/backrun/internal/config"
@@ -50,6 +51,19 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 			r.Rebind = true
 		case jsonOption.long:
 			r.JSON = true
+		case "--system":
+			r.System = true
+		case "--reverse":
+			r.Reverse = true
+		case "--limit":
+			if !inline && len(args) > 0 {
+				value, args = args[0], args[1:]
+			}
+			n, err := strconv.ParseUint(value, 10, strconv.IntSize-1)
+			if err != nil {
+				return errors.New("--limit 需要非负整数，0 表示全部记录")
+			}
+			r.Limit = int(n)
 		case "--name":
 			if !inline {
 				if len(args) == 0 || strings.HasPrefix(args[0], "-") {
@@ -64,15 +78,21 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 		}
 	}
 	switch r.Command {
-	case "repair", "check":
-		if r.Command == "repair" && len(operands) == 0 {
+	case "repair", "check", "log":
+		if len(operands) == 0 {
+			if r.Command == "check" {
+				return errors.New("check 需要一个任务名")
+			}
 			if r.Rebind {
 				return errors.New("--rebind 必须指定一个已停止的任务")
 			}
 			return nil
 		}
-		if len(operands) != 1 {
-			return fmt.Errorf("%s 需要一个任务名", r.Command)
+		if len(operands) > 1 {
+			return fmt.Errorf("%s 最多接受一个任务名", r.Command)
+		}
+		if r.System {
+			return errors.New("--system 不能与任务名同时使用")
 		}
 		r.Name = operands[0]
 		return config.ValidateName(r.Name)

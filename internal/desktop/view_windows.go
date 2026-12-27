@@ -10,6 +10,13 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const (
+	detailOverview = iota
+	detailProcess
+	detailCheck
+	detailEvents
+)
+
 func (m *manager) view(c *ui.Context) {
 	applyTheme(c, isModern())
 	m.content(c)
@@ -35,6 +42,7 @@ func (m *manager) content(c *ui.Context) {
 		ui.Row(c).Grow(1).FillWidth().AlignItems(ui.Stretch).Padding(10, 12, 0, 12).Gap(13).Children(func() {
 			m.sidebar(c)
 			if selected := m.current(); selected.Name != "" && m.loadErr == nil {
+				m.showHistory = false
 				m.details(c, selected)
 			} else {
 				m.empty(c)
@@ -85,6 +93,7 @@ func (m *manager) sidebar(c *ui.Context) {
 			})
 			if list.Changed() {
 				m.checks, m.showArgs = nil, false
+				m.events.scope = eventsCurrent
 			}
 			if list.Submitted() && m.busy == "" {
 				if t := m.current(); t.Name != "" {
@@ -137,6 +146,23 @@ func stateText(t scheduler.Task) string {
 
 func (m *manager) empty(c *ui.Context) {
 	t := c.Theme()
+	panel := ui.Column(c).Grow(1).Basis(0).Background(paper(c)).Border(1, t.Border).Radius(t.Radius)
+	if m.showHistory {
+		panel.Padding(12, 16).Children(func() {
+			ui.Row(c).FillWidth().Shrink(0).Children(func() {
+				ui.Text(c, "事件记录").FontWeight(600).FontSize(17)
+				ui.Spacer(c)
+				if ui.Button(c, "返回").Clicked() {
+					m.showHistory = false
+				}
+			})
+			m.events.toolbar(c, "")
+			ui.Divider(c)
+			ui.Scroll(c).Grow(1).FillWidth().Children(func() { m.events.view(c) })
+		})
+		return
+	}
+	m.events.current, m.events.scope = nil, eventsCurrent
 	title, detail := "还没有任务", "点击左侧的“新建任务”或从 XML 导入。"
 	switch {
 	case m.loadErr != nil:
@@ -146,9 +172,12 @@ func (m *manager) empty(c *ui.Context) {
 	case len(m.warnings) > 0:
 		title, detail = "没有可管理的任务", "部分任务未能读取，点击下方的提示查看原因。"
 	}
-	ui.Column(c).Grow(1).Basis(0).Background(paper(c)).Border(1, t.Border).Radius(t.Radius).Padding(22).Center().Gap(10).Children(func() {
+	panel.Padding(22).Center().Gap(10).Children(func() {
 		ui.Text(c, title).FontWeight(600).FontSize(17)
 		ui.Text(c, detail).TextColor(t.TextMuted).TextAlign(ui.Center)
+		if ui.Button(c, "查看事件记录").Clicked() {
+			m.showHistory = true
+		}
 	})
 }
 
@@ -184,19 +213,26 @@ func (m *manager) details(c *ui.Context, task scheduler.Task) {
 		if task.Config.Description != "" {
 			ui.Text(c, task.Config.Description).TextColor(t.TextMuted).MaxLines(2).Tooltip(task.Config.Description).Margin(0, 0, 10, 0)
 		}
-		tabs(c, &m.page, "概览", "启动配置", "运行检查")
+		tabs(c, &m.page, "概览", "启动配置", "运行检查", "事件记录")
+		if m.page == detailEvents {
+			m.events.toolbar(c, task.Name)
+		} else {
+			m.events.current, m.events.scope = nil, eventsCurrent
+		}
 		body := ui.Scroll(c.Key(m.page)).Grow(1).FillWidth().Padding(7, 1)
 		if t.Radius == 0 {
 			body.Background(paper(c)).Border(1, t.Border).Padding(9, 15)
 		}
 		body.Children(func() {
 			switch m.page {
-			case 0:
+			case detailOverview:
 				overview(c, task)
-			case 1:
+			case detailProcess:
 				m.process(c, task)
-			case 2:
+			case detailCheck:
 				m.checkPage(c, task)
+			case detailEvents:
+				m.events.view(c)
 			}
 		})
 		ui.Row(c).Gap(7).Padding(11, 0).Shrink(0).Children(func() {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/eventlog"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/taskfile"
 	"github.com/egoist/mygo"
@@ -43,8 +44,9 @@ type manager struct {
 	list                     ui.ListState
 	selected, page           int
 	reveal, editing, writing bool
-	showArgs                 bool
+	showArgs, showHistory    bool
 	checks                   []core.CheckResult
+	events                   eventPanel
 	warnings                 []error
 	busy, message            string
 	loadErr                  error
@@ -56,6 +58,7 @@ type manager struct {
 
 func newManager() *manager {
 	m := &manager{selected: -1}
+	m.events.read = m.readEvents
 	m.list.Selected = &m.selected
 	m.list.Label = func(i int) string { return m.tasks[i].Name }
 	// Dispatch outside the frame. Native dialogs can run a nested event loop.
@@ -116,6 +119,11 @@ func (m *manager) refresh(prefer string) {
 			}
 			m.refreshing = false
 			m.nextRefresh = time.Now().Add(5 * time.Second)
+			// The active window polls every five seconds. Log a continuous
+			// scheduler outage once, until a successful refresh clears it.
+			if err != nil && m.loadErr == nil {
+				reportGUIError("读取任务列表", err)
+			}
 			m.loadErr = err
 			if err == nil {
 				m.warnings = warnings
@@ -129,13 +137,17 @@ func (m *manager) perform(action string, t scheduler.Task) {
 	switch action {
 	case "refresh":
 		m.message, m.checks = "", nil
+		m.events.current = nil
 		if !m.refreshing {
 			m.refresh("")
 		}
 	case "warnings":
 		if err := errors.Join(m.warnings...); err != nil {
-			_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: m.window, Type: mygo.MessageWarning,
+			_, dialogErr := mygo.Dialog.Message(mygo.MessageOptions{Parent: m.window, Type: mygo.MessageWarning,
 				Title: "Backrun", Message: "以下任务未能读取，已跳过", Detail: err.Error()})
+			if dialogErr != nil {
+				reportGUIError("显示任务警告", dialogErr)
+			}
 		}
 	case "add":
 		m.openEditor("新建任务", scheduler.Task{}, newTaskEditor("", config.Config{}))
@@ -155,7 +167,7 @@ func (m *manager) perform(action string, t scheduler.Task) {
 					return
 				}
 				if err != nil {
-					showError(m.window, err)
+					showError(m.window, "检查运行条件", err)
 					return
 				}
 				if m.current().SameDefinition(t) {
@@ -193,17 +205,25 @@ func (m *manager) change(action string, t scheduler.Task) {
 			}
 			m.message = ""
 			if err != nil {
-				showError(m.window, err)
+				showError(m.window, "执行 "+action, err)
 			} else {
 				m.message = t.Name + " · " + map[string]string{"remove": "已删除", "start": "已请求启动", "stop": "已停止", "restart": "已请求重启"}[action]
 			}
 			m.checks = nil
+			m.events.current = nil
 			m.refresh("")
 		})
 	}()
 }
 
-func showError(w *mygo.Window, err error) {
+// Only fixed operation labels go into the shared Windows log. The original
+// message, including any user-provided paths, stays in the dialog.
+func reportGUIError(operation string, err error) {
+	_ = eventlog.Write(eventlog.GUIFailed, eventlog.FailureText("GUI "+operation, err))
+}
+
+func showError(w *mygo.Window, operation string, err error) {
+	reportGUIError(operation, err)
 	_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: w, Title: "Backrun", Type: mygo.MessageError, Message: err.Error(), Buttons: []string{"确定"}})
 }
 
@@ -212,7 +232,11 @@ func confirm(w *mygo.Window, message, detail, action string) bool {
 		Parent: w, Title: "Backrun", Type: mygo.MessageWarning, Message: message, Detail: detail,
 		Buttons: []string{action, "取消"}, DefaultButton: 1, CancelButton: 1,
 	})
-	return err == nil && r.Button == 0
+	if err != nil {
+		reportGUIError("显示确认框", err)
+		return false
+	}
+	return r.Button == 0
 }
 
 var xmlFilter = []mygo.FileFilter{{Name: "Backrun XML", Extensions: []string{"xml"}}}
@@ -220,7 +244,7 @@ var xmlFilter = []mygo.FileFilter{{Name: "Backrun XML", Extensions: []string{"xm
 func (m *manager) importXML() {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: m.window, Title: "导入 Backrun 任务", Filters: xmlFilter})
 	if err != nil {
-		showError(m.window, err)
+		showError(m.window, "选择导入文件", err)
 		return
 	}
 	if len(paths) == 0 {
@@ -235,7 +259,7 @@ func (m *manager) importXML() {
 				return
 			}
 			if err != nil {
-				showError(m.window, err)
+				showError(m.window, "读取导入文件", err)
 				return
 			}
 			m.openEditor("导入任务 · 请核对配置", scheduler.Task{}, newImportEditor(name, cfg))
@@ -249,7 +273,7 @@ func (m *manager) exportXML(t scheduler.Task) {
 	}
 	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: m.window, Title: "导出 Backrun 任务", DefaultPath: t.Name + ".xml", Filters: xmlFilter})
 	if err != nil {
-		showError(m.window, err)
+		showError(m.window, "选择导出文件", err)
 		return
 	}
 	if path == "" {
@@ -268,7 +292,7 @@ func (m *manager) exportXML(t scheduler.Task) {
 				return
 			}
 			if err != nil {
-				showError(m.window, err)
+				showError(m.window, "导出任务", err)
 				return
 			}
 			m.message = fmt.Sprintf("已导出到 %s", path)

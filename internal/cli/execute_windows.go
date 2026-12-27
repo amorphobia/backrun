@@ -5,11 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
+	"unicode"
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/eventlog"
 	"github.com/amorphobia/backrun/internal/scheduler"
 )
 
@@ -41,10 +45,41 @@ func list(out io.Writer, tasks []scheduler.Task, asJSON bool) error {
 }
 
 func singleLine(value string) string {
-	if strings.ContainsAny(value, "\t\r\n") {
+	if strings.IndexFunc(value, unicode.IsControl) >= 0 {
 		return strconv.Quote(value)
 	}
 	return value
+}
+
+func printLog(out io.Writer, entries []eventlog.Entry, r Request) error {
+	// Read has already selected the newest matching entries, newest first.
+	if !r.Reverse {
+		slices.Reverse(entries)
+	}
+	if r.JSON {
+		if entries == nil {
+			entries = []eventlog.Entry{}
+		}
+		return json.NewEncoder(out).Encode(entries)
+	}
+	if len(entries) == 0 {
+		_, err := fmt.Fprintln(out, "未找到匹配的 Backrun 事件记录")
+		return err
+	}
+	if _, err := fmt.Fprintln(out, "事件时间（本地）\t级别\tID\t来源\t详情"); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		source := "程序"
+		if e.Scope == "task" {
+			source = "任务 · " + singleLine(e.Name)
+		}
+		if _, err := fmt.Fprintf(out, "%s\t%s\t%d\t%s\t%s\n", e.Time.Local().Format(time.DateTime),
+			e.LevelText(), e.ID, source, singleLine(e.Message)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func get(out io.Writer, c config.Config, key string) error {
@@ -73,6 +108,14 @@ func get(out io.Writer, c config.Config, key string) error {
 func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 	if r.Command == "version" {
 		return printVersion(out)
+	}
+	// Event history remains available even after a task is removed.
+	if r.Command == "log" {
+		entries, err := eventlog.Read(eventlog.Query{Name: r.Name, System: r.System, Limit: r.Limit})
+		if err != nil {
+			return err
+		}
+		return printLog(out, entries, r)
 	}
 	// Finish reading the XML (possibly from another Backrun process)
 	// before opening the scheduler or taking the management lock.

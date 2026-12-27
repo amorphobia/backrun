@@ -11,6 +11,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/eventlog"
 	"golang.org/x/sys/windows"
 )
 
@@ -93,7 +94,7 @@ func TestEnvironmentErrorRedacted(t *testing.T) {
 	c := helper(t, t.TempDir(), "mark")
 	c.Environment = []config.EnvVar{{Name: "BACKRUN_TEST_BAD", Value: "sensitive\x00value"}}
 	code := run(c, log, allowRetry)
-	if code != failureBase|eventConfig || msg == "" || strings.Contains(msg, "sensitive") {
+	if code != failureBase|eventlog.Config || msg == "" || strings.Contains(msg, "sensitive") {
 		t.Fatal("invalid environment leaked details or did not fail as a configuration error")
 	}
 }

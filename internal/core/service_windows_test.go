@@ -12,6 +12,62 @@ import (
 	"github.com/amorphobia/backrun/internal/scheduler"
 )
 
+type fakeController struct {
+	task  scheduler.Task
+	fail  string
+	calls []string
+}
+
+func (s *fakeController) Get(string) (scheduler.Task, error) {
+	s.calls = append(s.calls, "get")
+	if s.fail == "confirm" && s.task.State == "Ready" {
+		return scheduler.Task{}, errors.New("get failed")
+	}
+	return s.task, nil
+}
+
+func (s *fakeController) Stop(string) error {
+	s.calls = append(s.calls, "stop")
+	if s.fail == "stop" {
+		return errors.New("stop failed")
+	}
+	s.task.State = "Ready"
+	return nil
+}
+
+func (s *fakeController) Start(string) error {
+	s.calls = append(s.calls, "start")
+	if s.fail == "start" {
+		return errors.New("start failed")
+	}
+	return nil
+}
+
+func TestReportConfirmedStop(t *testing.T) {
+	for _, tc := range []struct{ command, initial, fail, want string }{
+		{"stop", "Ready", "", "get"},
+		{"stop", "Running", "", "get stop get report"},
+		{"restart", "Ready", "", "get start"},
+		{"restart", "Queued", "", "get stop get report start"},
+		{"start", "Running", "", "get"},
+		{"stop", "Running", "stop", "get stop"},
+		{"restart", "Running", "confirm", "get stop get"},
+		{"restart", "Running", "start", "get stop get report start"},
+	} {
+		name := t.TempDir() // a unique name for the supervisor mutex
+		s := &fakeController{task: scheduler.Task{Name: name, State: tc.initial}, fail: tc.fail}
+		_, err := control(s, name, tc.command, nil, func(task string) {
+			if task != name {
+				t.Errorf("wrong task %q", task)
+			}
+			s.calls = append(s.calls, "report")
+		})
+		if got := strings.Join(s.calls, " "); got != tc.want || (err != nil) != (tc.fail != "") {
+			t.Errorf("%+v: got %q, error %v", tc, got, err)
+		}
+	}
+}
+
 func TestEditedTask(t *testing.T) {
 	for _, tc := range []struct {
 		hadTrigger, wasEnabled, enable, wantTrigger bool

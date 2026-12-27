@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -27,7 +27,7 @@ function Wait-Result([scriptblock] $Condition, [string] $Message, [int] $Seconds
 
 # Explicitly wait and inspect each exit code. ArgumentList preserves the
 # Windows argv boundary even when the invoking shell would drop empty strings.
-function Invoke-CLI([string[]] $Argv, [switch] $Fail, [string] $Program = $runner, [switch] $CheckError) {
+function Invoke-CLI([string[]] $Argv, [switch] $Fail, [string] $Program = $runner, [switch] $CheckError, [ref] $ProcessID) {
     $info = [Diagnostics.ProcessStartInfo]::new($Program)
     $info.UseShellExecute = $false
     $info.WorkingDirectory = $scratch
@@ -37,6 +37,7 @@ function Invoke-CLI([string[]] $Argv, [switch] $Fail, [string] $Program = $runne
     foreach ($arg in $Argv) { $info.ArgumentList.Add($arg) }
     $proc = [Diagnostics.Process]::Start($info)
     try {
+        if ($null -ne $ProcessID) { $ProcessID.Value = $proc.Id }
         $output = $proc.StandardOutput.ReadToEndAsync()
         $diagnostic = $proc.StandardError.ReadToEndAsync()
         if (-not $proc.WaitForExit(30000)) {
@@ -403,6 +404,9 @@ function Test-T10([string] $Name) {
     }
     $message = $events[0].Properties[0].Value
     Assert-Result ($message -notlike '*must-not-be-logged*' -and $message -match 'stdout.*Win32 32\b') 'Missing error code or arguments or environment leaked into event'
+    $history = @(Invoke-CLI @('log', $Name, '-j') | ConvertFrom-Json)
+    Assert-Result ($history.Count -eq 1 -and $history[0].id -eq 104 -and $history[0].level -eq 'error' -and
+        "[$Name] $($history[0].message)" -ceq $message) 'Failed launch logged a start or lost the original event'
     Write-Host "Application event 104: $message"
 }
 
@@ -815,6 +819,73 @@ function Test-T19([string] $Name) {
     Remove-Demo $peer
     Remove-Demo $Name
     $null = Invoke-CLI @('repair', $Name) -Fail
+}
+
+function Test-T20([string] $Name) {
+    $normal = "$Name] O'Brien & 服务"
+    Assert-Result ((Invoke-CLI @('log', '-j', $Name)) -ceq '[]') 'Expected an empty event history'
+    New-Demo $normal -Extra @('must-not-be-logged')
+    $null = Invoke-CLI @('set', $normal, 'env', 'BACKRUN_T20_HIDDEN=must-not-be-logged')
+    $null = Invoke-CLI @('start', $normal)
+    $null = Wait-Observation $normal
+    Wait-Ready $normal
+    Remove-Demo $normal
+
+    # Generate newer events for the shorter, similarly named task. A filtered
+    # limit must be applied only after matching the complete task name.
+    New-Demo $Name -Hold '45s'
+    $null = Invoke-CLI @('start', $Name)
+    $null = Wait-Observation $Name 1 child
+    $null = Invoke-CLI @('stop', $Name)
+    $null = Invoke-CLI @('stop', $Name)
+    Remove-Demo $Name
+
+    $records = @(Invoke-CLI @('log', '--json') | ConvertFrom-Json |
+        Where-Object { $_.name -cin @($Name, $normal) })
+    Assert-Result (($records.id -join ',') -ceq '301,302,301,303') 'Wrong lifecycle order, missing records or duplicate stop'
+    foreach ($record in $records) {
+        Assert-Result ($record.scope -ceq 'task' -and $record.level -ceq 'info' -and $record.time -and $record.message -and
+            $record.message -notlike '*must-not-be-logged*') 'Missing lifecycle fields or sensitive values logged'
+    }
+    $reverse = @(Invoke-CLI @('log', '--reverse', '-j', $normal) | ConvertFrom-Json)
+    Assert-Result (($reverse.id -join ',') -ceq '302,301') 'Reverse order or named task scope incorrect'
+    $one = @(Invoke-CLI @('log', '-n', '1', $normal.ToLowerInvariant(), '-j') | ConvertFrom-Json)
+    Assert-Result ($one.Count -eq 1 -and $one[0].name -ceq $normal -and $one[0].id -eq 302) 'Limit before name filter or deleted task history lost'
+    $text = Invoke-CLI @('log', $Name, '--limit=0')
+    $newest = Invoke-CLI @('log', $Name, '-r')
+    Assert-Result ($text.Contains($Name) -and -not $text.Contains($normal) -and
+        $text -match '(?s)\t301\t.*\t303\t' -and $newest -match '(?s)\t303\t.*\t301\t') 'Wrong task name or text order'
+}
+
+function Test-T21([string] $Name) {
+    $secret = "T21-hidden-$id"
+    $file = Join-Path $scratch 'T21.xml'
+    New-Demo $Name -Extra @($secret)
+    $null = Invoke-CLI @('set', $Name, 'env', "BACKRUN_T21=$secret")
+    $null = Invoke-CLI @('export', $Name, $file)
+    $null = Invoke-CLI @('import', $file, '--replace', '--dry-run')
+    Remove-Demo $Name
+
+    # Use the emitting process IDs to distinguish other concurrent CLI or GUI activity.
+    $since = Get-Date
+    $failed = $first = $second = 0
+    $null = Invoke-CLI @('import', (Join-Path $scratch "$secret.xml")) -Fail -ProcessID ([ref] $failed)
+    $system = @(Invoke-CLI @('log', '-s', '-j') -ProcessID ([ref] $first) | ConvertFrom-Json)
+    $all = @(Invoke-CLI @('log', '-j') -ProcessID ([ref] $second) | ConvertFrom-Json)
+    $events = @(Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$since} |
+        Where-Object { $_.ProviderName -ceq 'Backrun' })
+    $failure = @($events | Where-Object ProcessId -EQ $failed)
+    Assert-Result (($failure.Id -join ',') -ceq '402,501,401' -and
+        $failure[1].Properties[0].Value.Contains('import')) 'CLI failure lifecycle or command missing'
+    Assert-Result (@($events | Where-Object { $_.ProcessId -in @($first, $second) }).Count -eq 0) 'Log queries wrote new events'
+    Assert-Result (@($system | Where-Object { $_.scope -cne 'system' -or $_.name }).Count -eq 0) 'Task event in system-only history'
+    foreach ($history in $system, $all) {
+        $changes = @($history | Where-Object { $_.scope -ceq 'system' -and $_.message.Contains($Name) })
+        Assert-Result (($changes.id -join ',') -ceq '403,404,405') 'Missing task change or preview logged a write'
+        Assert-Result (@($history | Where-Object { $_.message.Contains($secret) }).Count -eq 0) 'Argument, environment or error details leaked'
+    }
+    Assert-Result ((Invoke-CLI @('log', $Name, '-j')) -ceq '[]') 'Named task history included management events'
+    $null = Invoke-CLI @('log', '--system', $Name) -Fail
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

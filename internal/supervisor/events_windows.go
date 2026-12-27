@@ -6,20 +6,11 @@ import (
 	"syscall"
 	"time"
 
-	"golang.org/x/sys/windows"
+	"github.com/amorphobia/backrun/internal/eventlog"
 )
 
-const (
-	eventConfig  = 101
-	eventProcess = 102
-	eventJob     = 103
-	eventStream  = 104
-	eventExit    = 201
-	eventRestart = 202
-
-	// Application-defined failure results, recognizable in LastTaskResult.
-	failureBase = 0xE0000000
-)
+// Application-defined failure results, recognizable in LastTaskResult.
+const failureBase = 0xE0000000
 
 type failure struct {
 	id    uint32
@@ -31,6 +22,16 @@ type events struct {
 	name  string
 	write func(uint32, string) error
 	last  map[uint32]time.Time
+}
+
+func newEvents(name string) *events {
+	return &events{name: name, write: eventlog.Write}
+}
+
+// Stopped is reported by the controller because Task Scheduler terminates
+// the supervisor itself without giving it a chance to report a manual stop.
+func Stopped(name string) {
+	newEvents(name).emit(eventlog.Stopped, "已通过 Backrun 停止任务")
 }
 
 func (e *events) fail(f *failure) uint32 {
@@ -61,21 +62,4 @@ func (e *events) emit(id uint32, msg string) {
 	e.last[id] = now
 	// A denied or unavailable Application log cannot change task results.
 	_ = e.write(id, "["+e.name+"] "+msg)
-}
-
-func writeEvent(id uint32, msg string) error {
-	text, err := windows.UTF16PtrFromString(msg)
-	if err != nil {
-		return err
-	}
-	h, err := windows.RegisterEventSource(nil, windows.StringToUTF16Ptr("Backrun"))
-	if err != nil {
-		return err
-	}
-	defer windows.DeregisterEventSource(h)
-	kind := uint16(windows.EVENTLOG_ERROR_TYPE)
-	if id == eventExit || id == eventRestart {
-		kind = windows.EVENTLOG_WARNING_TYPE
-	}
-	return windows.ReportEvent(h, kind, 0, id, 0, 1, 0, &text, nil)
 }

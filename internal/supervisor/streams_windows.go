@@ -5,6 +5,7 @@ import (
 	"unsafe"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/eventlog"
 	"golang.org/x/sys/windows"
 )
 
@@ -65,15 +66,15 @@ func sameOutput(a, b string) bool {
 func (s *streams) prepare(c config.Config) *failure {
 	var err error
 	if s.in, err = s.open(c.Stdin, true); err != nil {
-		return &failure{eventStream, "打开 stdin", err}
+		return &failure{eventlog.Stream, "打开 stdin", err}
 	}
 	if s.out, err = s.open(c.Stdout, false); err != nil {
-		return &failure{eventStream, "打开 stdout", err}
+		return &failure{eventlog.Stream, "打开 stdout", err}
 	}
 	if sameOutput(c.Stdout, c.Stderr) {
 		s.stderr = s.out
 	} else if s.stderr, err = s.open(c.Stderr, false); err != nil {
-		return &failure{eventStream, "打开 stderr", err}
+		return &failure{eventlog.Stream, "打开 stderr", err}
 	}
 	return nil
 }

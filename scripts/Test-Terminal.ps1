@@ -50,7 +50,7 @@ $bad = Invoke-Reference 'add'
 if ($bad.Code -ne 2 -or $bad.Out -or !$bad.Err.Contains('backrun add <name> <path> [options] [-- <parameters...>]')) {
     throw 'Expected incomplete add to print its usage on stderr with a nonzero exit and empty stdout.'
 }
-$commands = 'add', 'list', 'info', 'status', 'start', 'stop', 'restart', 'get', 'set', 'reset', 'export', 'import', 'remove', 'check', 'repair', 'version', 'help', 'run'
+$commands = 'add', 'list', 'info', 'status', 'log', 'start', 'stop', 'restart', 'get', 'set', 'reset', 'export', 'import', 'remove', 'check', 'repair', 'version', 'help', 'run'
 foreach ($command in $commands) {
     $specific = Get-ReferenceHelp $command
     if ($specific.Out -ceq $help.Out) { throw "Expected command-specific help for backrun $command." }
@@ -65,7 +65,7 @@ $incompleteInfo = Invoke-Reference 'info -j'
 if ($incompleteInfo.Code -ne 2 -or $incompleteInfo.Out -or !$incompleteInfo.Err.Contains('backrun info [-j | --json] <name>')) {
     throw 'Expected incomplete info -j to print usage on stderr and exit 2 without JSON output.'
 }
-foreach ($invalid in 'export demo', 'import --dry-run', 'import demo.xml -n', 'check -j', 'repair --rebind', 'version extra') {
+foreach ($invalid in 'export demo', 'import --dry-run', 'import demo.xml -n', 'check -j', 'repair --rebind', 'version extra', 'log -n -1') {
     $result = Invoke-Reference $invalid
     $command = $invalid.Split(' ')[0]
     if ($result.Code -ne 2 -or $result.Out -or $result.Err -notmatch "(?m)^  backrun $command\b") {

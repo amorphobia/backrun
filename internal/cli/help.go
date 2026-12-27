@@ -98,6 +98,20 @@ var commands = []commandHelp{
 		example: "status 本地服务",
 	},
 	{
+		name: "log", usage: "[<name>] [options]", summary: "查看 Backrun 事件记录",
+		detail: `从 Windows 应用程序日志读取 Backrun 事件，默认同时显示程序和任务事件。
+指定任务名时只显示该任务的事件，忽略大小写，也可查询已删除任务的记录。
+先筛选并取最近的指定条数，再按从旧到新的顺序显示。JSON 使用相同顺序。
+不读取目标程序的标准输出或标准错误文件。任务名以 - 开头时在名称前加 --。`,
+		options: []option{
+			{"-s", "--system", "", "只显示 Backrun 程序事件，不能与任务名同时使用"},
+			{"-n", "--limit", "<count>", "只显示最近的指定条数，省略或设为 0 时显示全部"},
+			{"-r", "--reverse", "", "从新到旧显示"},
+			jsonOption.withDescription("以 JSON 数组输出事件记录"),
+		},
+		example: "log\n  backrun log 本地服务 -n 10\n  backrun log -s -r\n  backrun log --limit 50 --json",
+	},
+	{
 		name: "start", usage: "<name>", summary: "请求调度器启动任务",
 		detail:  "已有实例时不会重复启动。请求成功后，可用 backrun status <name> 查看调度器状态。",
 		example: "start 本地服务",

@@ -10,6 +10,8 @@ import (
 	"github.com/amorphobia/backrun/internal/console"
 	"github.com/amorphobia/backrun/internal/core"
 	"github.com/amorphobia/backrun/internal/desktop"
+	"github.com/amorphobia/backrun/internal/eventlog"
+	"github.com/amorphobia/backrun/internal/version"
 )
 
 func main() {
@@ -19,7 +21,7 @@ func main() {
 func entry(args []string) int {
 	if len(args) == 0 {
 		console.DetachLegacy()
-		if err := desktop.Show(); err != nil {
+		if err := runProgram("GUI", eventlog.GUIFailed, desktop.Show, eventlog.Write); err != nil {
 			return 1
 		}
 		return 0
@@ -31,6 +33,10 @@ func entry(args []string) int {
 	}
 	console.Attach()
 	if err != nil {
+		// An unknown verb is untrusted input too. Never echo it to the log.
+		if r.Command != "log" {
+			_ = eventlog.Write(eventlog.CLIFailed, "命令行参数解析失败，退出码 2")
+		}
 		fmt.Fprintln(os.Stderr, "Backrun:", err)
 		fmt.Fprint(os.Stderr, cli.HelpFor(r.Command))
 		return 2
@@ -41,9 +47,31 @@ func entry(args []string) int {
 		}
 		return 0
 	}
-	if err := cli.Execute(r, os.Stdin, os.Stdout, os.Stderr); err != nil {
+	execute := func() error { return cli.Execute(r, os.Stdin, os.Stdout, os.Stderr) }
+	// Reading the log must not add records, even on a failed query.
+	if r.Command == "log" || r.Command == "version" {
+		err = execute()
+	} else {
+		err = runProgram("CLI "+r.Command, eventlog.CLIFailed, execute, eventlog.Write)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "Backrun:", err)
 		return 1
 	}
 	return 0
+}
+
+// Use only a known command or GUI label. Keep the original error for the
+// caller even if the Application channel is unavailable.
+func runProgram(label string, failure uint32, run func() error, write func(uint32, string) error) error {
+	program := fmt.Sprintf("Backrun %s %s（PID %d）", version.Number, label, os.Getpid())
+	_ = write(eventlog.ProgramStarted, program+"已启动")
+	err := run()
+	code := 0
+	if err != nil {
+		code = 1
+		_ = write(failure, eventlog.FailureText(program+"执行", err))
+	}
+	_ = write(eventlog.ProgramExited, fmt.Sprintf("%s已退出，退出码 %d", program, code))
+	return err
 }

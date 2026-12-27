@@ -3,7 +3,7 @@ package version
 
 import "runtime/debug"
 
-const Number = "0.9.0"
+const Number = "0.10.0"
 
 // Revision reads the Go build stamp. Source archives and builds made with
 // -buildvcs=false can lack it. Never look for Git on the user's machine.

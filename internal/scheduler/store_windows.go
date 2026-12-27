@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/eventlog"
 	"github.com/go-ole/go-ole"
 	"golang.org/x/sys/windows"
 )
@@ -243,6 +244,13 @@ func (s *Store) save(b *batch, def *ole.IDispatch, t Task, flags int) error {
 	if !check.SameDefinition(t) {
 		return fmt.Errorf("任务 %q 回读配置不一致，请检查任务定义", t.Name)
 	}
+	// CLI, GUI, import and repair all pass through this read-back check.
+	// Previews and unchanged configurations never reach this point.
+	if flags == taskCreate {
+		_ = eventlog.Write(eventlog.TaskCreated, "已创建任务“"+t.Name+"”")
+	} else {
+		_ = eventlog.Write(eventlog.TaskUpdated, "已修改任务“"+t.Name+"”")
+	}
 	return nil
 }
 
@@ -373,5 +381,8 @@ func (s *Store) remove(name string, expected *Task) error {
 		return errors.New("任务已被其他进程修改，请刷新后重试")
 	}
 	b.call(s.folder, "DeleteTask", t.Name, 0)
+	if b.err == nil {
+		_ = eventlog.Write(eventlog.TaskDeleted, "已删除任务“"+t.Name+"”")
+	}
 	return b.err
 }

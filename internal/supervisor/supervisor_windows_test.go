@@ -16,6 +16,7 @@ import (
 	"unsafe"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/eventlog"
 	"golang.org/x/sys/windows"
 )
 
@@ -63,12 +64,14 @@ func TestSupervisorChild(t *testing.T) {
 			}
 		}
 		json.NewEncoder(os.Stdout).Encode(values)
-	case "handoff":
+	case "handoff", "handoff-success":
 		child := command(helper(t, ".", "successor", args[0]))
 		if err := child.Start(); err != nil {
 			t.Fatal(err)
 		}
-		os.Exit(23)
+		if os.Args[3] == "handoff" {
+			os.Exit(23)
+		}
 	case "successor":
 		os.WriteFile("pid", []byte(strconv.Itoa(os.Getpid())), 0600)
 		delay, _ := time.ParseDuration(args[0])
@@ -118,7 +121,7 @@ func once(t *testing.T, c config.Config, want uint32) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, f := runOnce(c, env)
+	code, f := runOnce(c, env, discardEvents())
 	if f != nil {
 		t.Fatalf("%s failed: %v", f.stage, f.err)
 	}
@@ -273,7 +276,7 @@ func TestBlockedRetry(t *testing.T) {
 	c.Stdout = filepath.Join(dir, "out")
 	c.Restart, c.RestartDelay = "always", "1ms"
 	code := run(c, discardEvents(), func() error { return windows.ERROR_TIMEOUT })
-	if code != failureBase|eventConfig || read(t, c.Stdout) != "round" {
+	if code != failureBase|eventlog.Config || read(t, c.Stdout) != "round" {
 		t.Fatalf("retry guard ignored: %#x", code)
 	}
 }
@@ -283,14 +286,14 @@ func TestStartupFailuresDoNotRetry(t *testing.T) {
 	c := helper(t, dir, "mark")
 	c.Restart, c.RestartDelay = "always", "1ms"
 	c.Stderr = dir
-	if code := run(c, discardEvents(), allowRetry); code != failureBase|eventStream {
+	if code := run(c, discardEvents(), allowRetry); code != failureBase|eventlog.Stream {
 		t.Fatalf("redirect failure code %#x", code)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "started")); !os.IsNotExist(err) {
 		t.Fatal("target started with invalid redirect")
 	}
 	c.Executable, c.Stderr = filepath.Join(dir, "missing.exe"), ""
-	if code := run(c, discardEvents(), allowRetry); code != failureBase|eventProcess {
+	if code := run(c, discardEvents(), allowRetry); code != failureBase|eventlog.Process {
 		t.Fatalf("process failure code %#x", code)
 	}
 }
@@ -301,14 +304,56 @@ func TestEvents(t *testing.T) {
 		messages = append(messages, msg)
 		return windows.ERROR_ACCESS_DENIED
 	}}
-	f := &failure{eventConfig, "读取配置", fmt.Errorf("secret: %w", windows.ERROR_FILE_NOT_FOUND)}
+	f := &failure{eventlog.Config, "读取配置", fmt.Errorf("secret: %w", windows.ERROR_FILE_NOT_FOUND)}
 	for range 2 {
-		if got := log.fail(f); got != failureBase|eventConfig {
+		if got := log.fail(f); got != failureBase|eventlog.Config {
 			t.Fatalf("log error replaced original failure %#x", got)
 		}
 	}
 	if len(messages) != 1 || strings.Contains(messages[0], "secret") || !strings.Contains(messages[0], "[测试] 读取配置 失败，Win32 2") {
 		t.Fatalf("unexpected events %q", messages)
+	}
+}
+
+func TestLifecycleEvents(t *testing.T) {
+	for _, tc := range []struct {
+		action string
+		code   uint32
+		ids    []uint32
+	}{
+		{"handoff-success", 0, []uint32{eventlog.Started, eventlog.Completed}},
+		{"handoff", 23, []uint32{eventlog.Started, eventlog.Exit}},
+		// The second Started event falls within the rate limit.
+		{"retry", 0, []uint32{eventlog.Started, eventlog.Exit, eventlog.Restart, eventlog.Completed}},
+		{"missing", failureBase | eventlog.Process, []uint32{eventlog.Process}},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			dir := t.TempDir()
+			c := helper(t, dir, tc.action, "100ms", "private-argument")
+			c.Environment = []config.EnvVar{{Name: "BACKRUN_TEST_SECRET", Value: "private-value"}}
+			if tc.action == "retry" {
+				c.Restart, c.RestartDelay = "on-failure", "1ms"
+			} else if tc.action == "missing" {
+				c.Executable = filepath.Join(dir, "missing.exe")
+			}
+			var got []uint32
+			log := &events{name: "测试", write: func(id uint32, msg string) error {
+				got = append(got, id)
+				if !strings.HasPrefix(msg, "[测试] ") || strings.Contains(msg, "private-") ||
+					strings.Contains(msg, dir) || strings.Contains(msg, c.Executable) {
+					t.Errorf("unexpected event text %q", msg)
+				}
+				if id == eventlog.Completed && tc.action == "handoff-success" {
+					if _, err := os.Stat(filepath.Join(dir, "done")); err != nil {
+						t.Error("reported completion before the successor finished")
+					}
+				}
+				return windows.ERROR_ACCESS_DENIED
+			}}
+			if code := run(c, log, allowRetry); code != tc.code || !slices.Equal(got, tc.ids) {
+				t.Errorf("exit %#x events %v, want %#x %v", code, got, tc.code, tc.ids)
+			}
+		})
 	}
 }
 

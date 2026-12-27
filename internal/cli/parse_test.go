@@ -9,8 +9,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/eventlog"
 	"github.com/amorphobia/backrun/internal/scheduler"
 )
 
@@ -31,6 +33,16 @@ func TestParseCommands(t *testing.T) {
 		{[]string{"check", name}, Request{Command: "check", Name: name}},
 		{[]string{"check", name, "--json"}, Request{Command: "check", Name: name, JSON: true}},
 		{[]string{"check", "-j", "--", "--help"}, Request{Command: "check", Name: "--help", JSON: true}},
+		{[]string{"log"}, Request{Command: "log"}},
+		{[]string{"log", name}, Request{Command: "log", Name: name}},
+		{[]string{"log", "-n", "0", "-j"}, Request{Command: "log", JSON: true}},
+		{[]string{"log", name, "--limit=3"}, Request{Command: "log", Name: name, Limit: 3}},
+		{[]string{"log", "-n", "7", name, "--json"}, Request{Command: "log", Name: name, JSON: true, Limit: 7}},
+		{[]string{"log", "-j", "--", "--limit"}, Request{Command: "log", Name: "--limit", JSON: true}},
+		{[]string{"log", "-s", "-r", "-n", "5", "-j"}, Request{Command: "log", System: true, Reverse: true, Limit: 5, JSON: true}},
+		{[]string{"log", "--system", "--limit=2"}, Request{Command: "log", System: true, Limit: 2}},
+		{[]string{"log", name, "--reverse"}, Request{Command: "log", Name: name, Reverse: true}},
+		{[]string{"log", "-r", "--", "--system"}, Request{Command: "log", Name: "--system", Reverse: true}},
 		{[]string{"repair"}, Request{Command: "repair"}},
 		{[]string{"repair", "-d"}, Request{Command: "repair", DryRun: true}},
 		{[]string{"repair", name}, Request{Command: "repair", Name: name}},
@@ -80,7 +92,7 @@ func TestParseAdd(t *testing.T) {
 
 func TestHelpForAllCommands(t *testing.T) {
 	root := HelpFor("")
-	for _, name := range []string{"add", "list", "info", "status", "start", "stop", "restart", "get", "set", "reset", "export", "import", "remove", "check", "repair", "version", "help", "run"} {
+	for _, name := range []string{"add", "list", "info", "status", "log", "start", "stop", "restart", "get", "set", "reset", "export", "import", "remove", "check", "repair", "version", "help", "run"} {
 		t.Run(name, func(t *testing.T) {
 			for _, args := range [][]string{{name, "-h"}, {name, "--help"}, {"help", name}} {
 				r, err := Parse(args)
@@ -99,6 +111,14 @@ func TestHelpForAllCommands(t *testing.T) {
 	}
 	if !strings.Contains(root, "  help [<subcmd>]") || strings.Contains(root, "  run <name>") || !strings.Contains(HelpFor("list"), "-j, --json") {
 		t.Fatal("unexpected public command list or list options")
+	}
+	if !strings.Contains(root, "  log [<name>]") {
+		t.Fatal("missing log usage")
+	}
+	for _, option := range []string{"-n, --limit", "-j, --json", "-r, --reverse", "-s, --system"} {
+		if !strings.Contains(HelpFor("log"), option) {
+			t.Errorf("missing log option %q", option)
+		}
 	}
 	if !strings.Contains(root, "  info [-j | --json] <name>") || !strings.Contains(HelpFor("info"), "-j, --json") ||
 		!strings.Contains(HelpFor("info"), "JSON 对象") || !strings.Contains(HelpFor("list"), "JSON 数组") {
@@ -126,6 +146,9 @@ func TestOptionAliases(t *testing.T) {
 			var tail []string
 			if (c.name == "info" || c.name == "check" || c.name == "repair") && opt != helpOption {
 				tail = []string{"demo"}
+			}
+			if c.name == "log" && opt.long == "--limit" {
+				tail = []string{"3"}
 			}
 			if c.name == "export" && opt != helpOption {
 				tail = []string{"demo", "task.xml"}
@@ -192,6 +215,12 @@ func TestParseInvalid(t *testing.T) {
 		{"-v", "x"}, {"--version", "x"}, {"version", "x"}, {"version", "-j"},
 		{"check"}, {"check", "-j"}, {"check", ""}, {"check", "x", "y"}, {"check", "../x"},
 		{"check", "-j", "x", "--json"}, {"check", "x", "--dry-run"}, {"check", "x", "-j=false"},
+		{"logs"}, {"log", ""}, {"log", "../x"}, {"log", "x", "y"}, {"log", "--name", "x"},
+		{"log", "-n"}, {"log", "--limit="}, {"log", "-n", "-1"}, {"log", "--limit=-0"},
+		{"log", "-n", "1.2"}, {"log", "-n", "9223372036854775808"}, {"log", "-n", "0", "--limit=2"},
+		{"log", "-j", "x", "--json"}, {"log", "x", "-j=true"}, {"log", "-n", "--json"},
+		{"log", "x", "-s"}, {"log", "--system", "x"}, {"log", "-s", "--", "--reverse"},
+		{"log", "-r", "--reverse"}, {"log", "--system", "-s"}, {"log", "--system=true"}, {"log", "-r=1"},
 		{"repair", ""}, {"repair", "x", "y"}, {"repair", "-b"}, {"repair", "--rebind", "-d"},
 		{"repair", "x", "-d", "--dry-run"}, {"repair", "-b", "x", "--rebind"}, {"repair", "../x"},
 		{"repair", "x", "--rebind=true"}, {"repair", "-j"},
@@ -246,5 +275,64 @@ func TestListJSONPropagatesWriteError(t *testing.T) {
 	r.Close()
 	if err := list(w, nil, true); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatalf("closed pipe returned %v", err)
+	}
+}
+
+func TestPrintLog(t *testing.T) {
+	now := time.Date(2026, 12, 27, 14, 5, 6, 0, time.Local)
+	entries := []eventlog.Entry{
+		{Time: now, ID: 202, Level: "warning", Scope: "task", Name: "程序", Message: "计划重启"},
+		{Time: now.Add(-time.Second), ID: 401, Level: "info", Scope: "system", Message: "程序事件"},
+		{Time: now.Add(-2 * time.Second), ID: 104, Level: "error", Scope: "task", Name: "B\tC", Message: "失败\r\n\x1b[2J"},
+	}
+	want := []string{
+		"2026-12-27 14:05:04\t错误\t104\t任务 · \"B\\tC\"\t\"失败\\r\\n\\x1b[2J\"",
+		"2026-12-27 14:05:05\t信息\t401\t程序\t程序事件",
+		"2026-12-27 14:05:06\t警告\t202\t任务 · 程序\t计划重启",
+	}
+	for _, reverse := range []bool{false, true} {
+		newest, oldest := 2, 0
+		if reverse {
+			newest, oldest = 0, 2
+			slices.Reverse(want)
+		}
+		var out bytes.Buffer
+		if err := printLog(&out, slices.Clone(entries), Request{Reverse: reverse}); err != nil {
+			t.Fatal(err)
+		}
+		rows := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+		if !strings.Contains(rows[0], "来源") || !slices.Equal(rows[1:], want) {
+			t.Fatalf("unexpected log output: %q", out.String())
+		}
+		out.Reset()
+		if err := printLog(&out, slices.Clone(entries), Request{Reverse: reverse, JSON: true}); err != nil {
+			t.Fatal(err)
+		}
+		var got []map[string]any
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil || len(got) != 3 ||
+			got[newest]["time"] != now.Format(time.RFC3339) || got[newest]["name"] != "程序" ||
+			got[newest]["id"] != float64(202) || got[newest]["level"] != "warning" ||
+			got[newest]["scope"] != "task" || got[1]["scope"] != "system" || got[1]["name"] != "" ||
+			got[oldest]["message"] != entries[2].Message {
+			t.Fatalf("unexpected log JSON: %q, %v", out.String(), err)
+		}
+	}
+}
+
+func TestPrintLogEmptyAndWriteFailure(t *testing.T) {
+	r, w := io.Pipe()
+	r.Close()
+	defer w.Close()
+	for _, asJSON := range []bool{false, true} {
+		var out bytes.Buffer
+		if err := printLog(&out, nil, Request{JSON: asJSON}); err != nil {
+			t.Fatal(err)
+		}
+		if (asJSON && out.String() != "[]\n") || (!asJSON && !strings.Contains(out.String(), "未找到")) {
+			t.Fatalf("empty log JSON=%t: %q", asJSON, out.String())
+		}
+		if err := printLog(w, nil, Request{JSON: asJSON}); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("closed pipe JSON=%t: %v", asJSON, err)
+		}
 	}
 }

@@ -172,16 +172,22 @@ func Run(name string) uint32 {
 }
 
 func (s *Service) Control(name, command string) (string, error) {
-	return s.control(name, command, nil)
+	return control(s, name, command, nil, supervisor.Stopped)
 }
 
 // ControlUnchanged acts on the registration shown to the user. A task with
 // the same name may now point at a different program.
 func (s *Service) ControlUnchanged(original scheduler.Task, command string) (string, error) {
-	return s.control(original.Name, command, &original)
+	return control(s, original.Name, command, &original, supervisor.Stopped)
 }
 
-func (s *Service) control(name, command string, expected *scheduler.Task) (string, error) {
+type taskController interface {
+	Get(string) (scheduler.Task, error)
+	Start(string) error
+	Stop(string) error
+}
+
+func control(s taskController, name, command string, expected *scheduler.Task, stopped func(string)) (string, error) {
 	t, err := s.Get(name)
 	if err != nil {
 		return "", err
@@ -195,25 +201,24 @@ func (s *Service) control(name, command string, expected *scheduler.Task) (strin
 	if command == "start" && t.Active() {
 		return "任务已在运行或排队", nil
 	}
-	if command == "stop" || command == "restart" {
-		if t.Active() {
-			if err := s.Stop(name); err != nil {
+	stopping := (command == "stop" || command == "restart") && t.Active()
+	if stopping {
+		if err := s.Stop(name); err != nil {
+			return "", err
+		}
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			t, err = s.Get(name)
+			if err != nil {
 				return "", err
 			}
-			deadline := time.Now().Add(15 * time.Second)
-			for {
-				t, err = s.Get(name)
-				if err != nil {
-					return "", err
-				}
-				if !t.Active() && (t.State == "Ready" || t.State == "Disabled") {
-					break
-				}
-				if time.Now().After(deadline) {
-					return "", errors.New("等待旧实例退出超时，未请求新实例")
-				}
-				time.Sleep(100 * time.Millisecond)
+			if !t.Active() && (t.State == "Ready" || t.State == "Disabled") {
+				break
 			}
+			if time.Now().After(deadline) {
+				return "", errors.New("等待旧实例退出超时，未请求新实例")
+			}
+			time.Sleep(100 * time.Millisecond)
 		}
 	}
 	// Task Scheduler may already report Ready during process teardown.
@@ -223,6 +228,9 @@ func (s *Service) control(name, command string, expected *scheduler.Task) (strin
 		return "", errors.New("等待旧监管进程退出失败，未请求新实例")
 	}
 	unlock()
+	if stopping {
+		stopped(t.Name)
+	}
 	if command == "stop" {
 		return "任务已停止", nil
 	}
