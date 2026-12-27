@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"golang.org/x/sys/windows"
 )
@@ -34,6 +38,7 @@ func TestInfoDefaults(t *testing.T) {
 		"environment": []any{},
 		"stdin":       "NUL", "stdout": "NUL", "stderr": "NUL", "restart": "never", "restartDelay": "5s",
 		"lastRun": nil, "lastResult": nil, "supervisor": "D:\\Tools\\backrun.exe", "taskPath": "\\Backrun\\服务 A",
+		"runtime": nil,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("info returned %+v, want %+v", got, want)
@@ -94,13 +99,97 @@ func TestInfoSavedSettings(t *testing.T) {
 	}
 }
 
-func TestInfoWriteError(t *testing.T) {
+func TestStatusWithoutSnapshot(t *testing.T) {
+	code := uint32(23)
+	task := scheduler.Task{
+		Name: fmt.Sprintf("%s-%d", t.Name(), os.Getpid()), State: "Running",
+		LastRun: "2026-12-25 09:30:00", LastResult: &code,
+		Config: config.Config{Autostart: true, Arguments: []string{"private"}},
+	}
+	var out bytes.Buffer
+	if err := status(&out, task, true); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"name": task.Name, "state": "Running", "autostart": true,
+		"lastRun": "2026-12-25T09:30:00", "lastResult": float64(23), "runtime": nil,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("status returned %+v, want %+v", got, want)
+	}
+	for _, state := range []string{"Running", "Ready"} {
+		task.State = state
+		out.Reset()
+		if err := status(&out, task, false); err != nil {
+			t.Fatal(err)
+		}
+		text := out.String()
+		if strings.Contains(text, "private") || !strings.Contains(text, "上次结果\t23 (0x00000017)") ||
+			strings.Contains(text, "运行实例\t未知") != task.Active() {
+			t.Error(text)
+		}
+	}
+}
+
+func TestInfoAndStatusRuntime(t *testing.T) {
+	task := scheduler.Task{Name: fmt.Sprintf("%s-%d", t.Name(), os.Getpid()), State: "Running"}
+	p := instance.Publish(task.Name)
+	if p == nil {
+		t.Fatal("could not publish test instance")
+	}
+	defer p.Close()
+	p.Started(1234)
+	for _, phase := range []string{instance.Running, instance.Handoff, instance.Waiting} {
+		switch phase {
+		case instance.Handoff:
+			p.HandedOff()
+		case instance.Waiting:
+			ended := time.Now()
+			p.WaitingUntil(ended, ended.Add(time.Minute))
+		}
+		for _, print := range []func(io.Writer, scheduler.Task, bool) error{status, info} {
+			var out bytes.Buffer
+			if err := print(&out, task, true); err != nil {
+				t.Fatal(err)
+			}
+			var got taskStatus
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			d := got.Runtime
+			if d == nil || got.State != "Running" || d.Phase != phase || d.SupervisorPID != uint32(os.Getpid()) ||
+				(d.ProcessPID != nil) != (phase == instance.Running) || (d.NextRestartAt != nil) != (phase == instance.Waiting) {
+				t.Fatalf("%s: %s", phase, out.String())
+			}
+			out.Reset()
+			if err := print(&out, task, false); err != nil {
+				t.Fatal(err)
+			}
+			text := out.String()
+			if !strings.Contains(text, d.PhaseText()) || !strings.Contains(text, d.BuildText()) ||
+				strings.Contains(text, "目标进程") != (phase == instance.Running) ||
+				strings.Contains(text, "上轮时长") != (phase == instance.Waiting) ||
+				strings.Contains(text, "下次重启") != (phase == instance.Waiting) {
+				t.Errorf("%s: %s", phase, text)
+			}
+		}
+	}
+}
+
+func TestInfoAndStatusWriteError(t *testing.T) {
 	r, w := io.Pipe()
 	defer w.Close()
 	r.Close()
 	for _, asJSON := range []bool{false, true} {
 		if err := info(w, scheduler.Task{}, asJSON); !errors.Is(err, io.ErrClosedPipe) {
-			t.Errorf("JSON=%t: closed pipe returned %v", asJSON, err)
+			t.Errorf("info JSON=%t: closed pipe returned %v", asJSON, err)
+		}
+		if err := status(w, scheduler.Task{}, asJSON); !errors.Is(err, io.ErrClosedPipe) {
+			t.Errorf("status JSON=%t: closed pipe returned %v", asJSON, err)
 		}
 	}
 }

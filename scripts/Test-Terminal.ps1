@@ -61,11 +61,13 @@ foreach ($invalid in 'help unknown', 'help add extra') {
         throw "Expected backrun $invalid to print help usage on stderr and exit 2."
     }
 }
-$incompleteInfo = Invoke-Reference 'info -j'
-if ($incompleteInfo.Code -ne 2 -or $incompleteInfo.Out -or !$incompleteInfo.Err.Contains('backrun info [-j | --json] <name>')) {
-    throw 'Expected incomplete info -j to print usage on stderr and exit 2 without JSON output.'
+foreach ($command in 'info', 'status', 'check') {
+    $incomplete = Invoke-Reference "$command -j"
+    if ($incomplete.Code -ne 2 -or $incomplete.Out -or !$incomplete.Err.Contains("backrun $command <name> [-j | --json]")) {
+        throw "Expected incomplete $command -j to print usage on stderr and exit 2 without JSON output."
+    }
 }
-foreach ($invalid in 'export demo', 'import --dry-run', 'import demo.xml -n', 'check -j', 'repair --rebind', 'version extra', 'log -n -1') {
+foreach ($invalid in 'export demo', 'import --dry-run', 'import demo.xml -n', 'repair --rebind', 'version extra', 'log -n -1') {
     $result = Invoke-Reference $invalid
     $command = $invalid.Split(' ')[0]
     if ($result.Code -ne 2 -or $result.Out -or $result.Err -notmatch "(?m)^  backrun $command\b") {

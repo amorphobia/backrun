@@ -20,8 +20,8 @@ type Request struct {
 	Env                            config.EnvVar
 }
 
-// Most commands accept only leading options. In particular,
-// values passed to set are always positional, even when they start with "-".
+// Commands with positional values, notably set, only recognize help before
+// the first operand. A value beginning with "-" is still a literal value.
 func (r *Request) leadingOptions(cmd *commandHelp, args []string) ([]string, error) {
 	// Earlier scheduler actions passed a leading dash in a task name literally.
 	if cmd.internal && len(args) == 1 && !helpOption.matches(args[0]) {
@@ -37,11 +37,8 @@ func (r *Request) leadingOptions(cmd *commandHelp, args []string) ([]string, err
 		if err != nil {
 			return nil, err
 		}
-		switch opt.long {
-		case helpOption.long:
+		if opt.long == helpOption.long {
 			r.Help = true
-		case jsonOption.long:
-			r.JSON = true
 		}
 	}
 	return args, nil
@@ -74,7 +71,7 @@ func Parse(args []string) (Request, error) {
 	case "add":
 		err := r.parseAdd(cmd, args[1:])
 		return r, err
-	case "import", "export", "repair", "check", "log":
+	case "list", "info", "status", "check", "log", "import", "export", "repair":
 		err := r.parseMixed(cmd, args[1:])
 		return r, err
 	}
@@ -98,7 +95,7 @@ func Parse(args []string) (Request, error) {
 			return r, fmt.Errorf("未知命令 %q", tail[0])
 		}
 		return Request{Command: tail[0], Help: true}, nil
-	case "list", "version":
+	case "version":
 		if len(tail) != 0 {
 			return r, usage
 		}
@@ -110,7 +107,7 @@ func Parse(args []string) (Request, error) {
 		if err := r.parseSetting(tail[1:]); err != nil {
 			return r, err
 		}
-	case "run", "remove", "info", "status", "start", "stop", "restart":
+	case "run", "remove", "start", "stop", "restart":
 		if len(tail) != 1 {
 			return r, usage
 		}

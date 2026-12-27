@@ -7,13 +7,14 @@ import (
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/eventlog"
+	"github.com/amorphobia/backrun/internal/instance"
 	"golang.org/x/sys/windows"
 )
 
 // WinBase.h: ProcThreadAttributeValue(ProcThreadAttributeJobList, FALSE, TRUE, FALSE).
 const procThreadAttributeJobList = 0x0002000D
 
-func runOnce(c config.Config, env []uint16, log *events) (uint32, *failure) {
+func runOnce(c config.Config, env []uint16, log *events, live *instance.Publisher) (uint32, *failure) {
 	var std streams
 	defer std.close()
 	if f := std.prepare(c); f != nil {
@@ -40,7 +41,7 @@ func runOnce(c config.Config, env []uint16, log *events) (uint32, *failure) {
 		return 0, &failure{eventlog.Job, "SetInformationJobObject", err}
 	}
 
-	process, f := launch(c, std, job, env)
+	process, f := launch(c, std, job, env, live)
 	if f != nil {
 		return 0, f
 	}
@@ -63,11 +64,12 @@ func runOnce(c config.Config, env []uint16, log *events) (uint32, *failure) {
 		if n == 0 {
 			return code, nil
 		}
+		live.HandedOff()
 		time.Sleep(100 * time.Millisecond)
 	}
 }
 
-func launch(c config.Config, std streams, job windows.Handle, env []uint16) (windows.Handle, *failure) {
+func launch(c config.Config, std streams, job windows.Handle, env []uint16, live *instance.Publisher) (windows.Handle, *failure) {
 	exe, err := windows.UTF16PtrFromString(c.Executable)
 	if err != nil {
 		return 0, &failure{eventlog.Config, "解析 Executable", err}
@@ -127,6 +129,7 @@ func launch(c config.Config, std streams, job windows.Handle, env []uint16) (win
 		windows.CloseHandle(pi.Process)
 		return 0, &failure{eventlog.Process, "ResumeThread", err}
 	}
+	live.Started(pi.ProcessId)
 	return pi.Process, nil
 }
 

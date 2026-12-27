@@ -25,6 +25,11 @@ var (
 	jsonOption    = option{"-j", "--json", "", "以 JSON 数组输出任务"}
 )
 
+const (
+	namedJSONUsage = "<name> [-j | --json]"
+	jsonPlacement  = "\n-j 或 --json 可放在任务名前后。任务名以 - 开头时，请按“选项 -- 任务名”的顺序填写。"
+)
+
 const settings = `配置项
   description        任务说明，默认空
   autostart          true / false，默认 false
@@ -85,24 +90,28 @@ var commands = []commandHelp{
 		example: "list -j", options: []option{jsonOption},
 	},
 	{
-		name: "info", usage: "[-j | --json] <name>", summary: "查看任务的完整配置和运行信息",
-		detail: `显示已保存的配置（含默认值）、调度器状态、上次运行结果和注册路径。
+		name: "info", usage: namedJSONUsage, summary: "查看任务的完整配置和运行信息",
+		detail: `显示已保存的配置（含默认值）、调度器状态、当前实例详情、上次运行结果和注册路径。
 环境变量只显示名称和操作。文本和 JSON 均完整显示启动参数，分享前请检查敏感信息。
-运行中的实例可能仍使用旧配置。`,
-		example: "info 本地服务\n  backrun info -j 本地服务",
+运行中的实例可能仍使用旧配置。无法读取实例详情时显示未知。` + jsonPlacement,
+		example: "info 本地服务\n  backrun info 本地服务 -j",
 		options: []option{jsonOption.withDescription("输出单个 JSON 对象，启动参数为字符串数组")},
 	},
 	{
-		name: "status", usage: "<name>", summary: "查看任务状态和上次运行结果",
-		detail:  "显示调度器状态、登录自启、上次运行时间和结果。Running 也可能表示正在等待重启。",
-		example: "status 本地服务",
+		name: "status", usage: namedJSONUsage, summary: "查看任务状态、当前实例和上次运行结果",
+		detail: `显示调度器状态、登录自启、上次运行时间和结果。
+Running 包括首进程运行、后继进程运行和等待自动重启。
+实例详情包括当前阶段、监管器版本、进程 ID、运行时长和自动重启次数。
+旧版监管器不提供实例详情。无法读取时显示未知。` + jsonPlacement,
+		example: "status 本地服务\n  backrun status 本地服务 -j\n  backrun status --json -- -worker",
+		options: []option{jsonOption.withDescription("输出单个 JSON 对象，实例详情位于 runtime 字段")},
 	},
 	{
 		name: "log", usage: "[<name>] [options]", summary: "查看 Backrun 事件记录",
 		detail: `从 Windows 应用程序日志读取 Backrun 事件，默认同时显示程序和任务事件。
 指定任务名时只显示该任务的事件，忽略大小写，也可查询已删除任务的记录。
 先筛选并取最近的指定条数，再按从旧到新的顺序显示。JSON 使用相同顺序。
-不读取目标程序的标准输出或标准错误文件。任务名以 - 开头时在名称前加 --。`,
+不读取目标程序的标准输出或标准错误文件。` + jsonPlacement,
 		options: []option{
 			{"-s", "--system", "", "只显示 Backrun 程序事件，不能与任务名同时使用"},
 			{"-n", "--limit", "<count>", "只显示最近的指定条数，省略或设为 0 时显示全部"},
@@ -193,10 +202,10 @@ reset <name> env 撤销此任务的全部环境变量规则。
 		example: "remove 本地服务",
 	},
 	{
-		name: "check", usage: "<name> [-j | --json]", summary: "检查任务的运行条件",
+		name: "check", usage: namedJSONUsage, summary: "检查任务的运行条件",
 		detail: `检查已保存的定义、监管程序、目标程序、工作目录和标准流。不会启动任务或创建文件。
 尚未创建的输出文件只检查父目录。检测到其他监管程序副本时给出警告。
-只有警告时返回 0。发现错误时返回 1，检查报告仍写入标准输出。`,
+只有警告时返回 0。发现错误时返回 1，检查报告仍写入标准输出。` + jsonPlacement,
 		options: []option{jsonOption.withDescription("输出含逐项检查结果及错误、警告数的 JSON 对象")},
 		example: "check 本地服务\n  backrun check 本地服务 -j",
 	},

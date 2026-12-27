@@ -199,9 +199,7 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 		if r.Command == "info" {
 			return info(out, t, r.JSON)
 		}
-		last, result := historyText(t)
-		_, err = fmt.Fprintf(out, "任务\t%s\n调度器状态\t%s\n登录自启\t%t\n上次运行\t%s\n上次结果\t%s\n", t.Name, t.State, t.Config.Autostart, last, result)
-		return err
+		return status(out, t, r.JSON)
 	case "add":
 		if err := s.Add(r.Name, r.Config); err != nil {
 			return err

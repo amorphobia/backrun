@@ -31,8 +31,6 @@ func TestParseCommands(t *testing.T) {
 		{[]string{"--version"}, Request{Command: "version"}},
 		{[]string{"-v"}, Request{Command: "version"}},
 		{[]string{"check", name}, Request{Command: "check", Name: name}},
-		{[]string{"check", name, "--json"}, Request{Command: "check", Name: name, JSON: true}},
-		{[]string{"check", "-j", "--", "--help"}, Request{Command: "check", Name: "--help", JSON: true}},
 		{[]string{"log"}, Request{Command: "log"}},
 		{[]string{"log", name}, Request{Command: "log", Name: name}},
 		{[]string{"log", "-n", "0", "-j"}, Request{Command: "log", JSON: true}},
@@ -52,9 +50,6 @@ func TestParseCommands(t *testing.T) {
 		{[]string{"list", "--json"}, Request{Command: "list", JSON: true}},
 		{[]string{"list", "-j"}, Request{Command: "list", JSON: true}},
 		{[]string{"info", name}, Request{Command: "info", Name: name}},
-		{[]string{"info", "-j", name}, Request{Command: "info", Name: name, JSON: true}},
-		{[]string{"info", "--json", name}, Request{Command: "info", Name: name, JSON: true}},
-		{[]string{"info", "-j", "--", "--help"}, Request{Command: "info", Name: "--help", JSON: true}},
 		{[]string{"get", name}, Request{Command: "get", Name: name}},
 		{[]string{"get", name, "restart"}, Request{Command: "get", Name: name, Key: "restart"}},
 		{[]string{"set", name, "description", "  中文 & <  "}, Request{Command: "set", Name: name, Key: "description", Value: "  中文 & <  "}},
@@ -70,6 +65,34 @@ func TestParseCommands(t *testing.T) {
 		r, err := Parse([]string{command, name})
 		if err != nil || r.Command != command || r.Name != name {
 			t.Errorf("%s: got %#v, %v", command, r, err)
+		}
+	}
+}
+
+func TestJSONOptionPlacement(t *testing.T) {
+	const name = "测试 服务"
+	for _, command := range []string{"info", "status", "check", "log"} {
+		for _, flag := range []string{"-j", "--json"} {
+			for _, args := range [][]string{{command, flag, name}, {command, name, flag}} {
+				got, err := Parse(args)
+				want := Request{Command: command, Name: name, JSON: true}
+				if err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("Parse(%q) = %+v, %v", args, got, err)
+				}
+			}
+			got, err := Parse([]string{command, flag, "--", "--help"})
+			if err != nil || !got.JSON || got.Help || got.Name != "--help" {
+				t.Errorf("%s %s -- --help: %+v, %v", command, flag, got, err)
+			}
+			got, err = Parse([]string{command, "--", flag})
+			if err != nil || got.JSON || got.Name != flag {
+				t.Errorf("%s -- %s: %+v, %v", command, flag, got, err)
+			}
+		}
+		for _, args := range [][]string{{command, "-j", name, "--json"}, {command, name, "--json=true"}, {command, "--", name, "-j"}} {
+			if _, err := Parse(args); err == nil {
+				t.Errorf("accepted invalid args %q", args)
+			}
 		}
 	}
 }
@@ -120,9 +143,18 @@ func TestHelpForAllCommands(t *testing.T) {
 			t.Errorf("missing log option %q", option)
 		}
 	}
-	if !strings.Contains(root, "  info [-j | --json] <name>") || !strings.Contains(HelpFor("info"), "-j, --json") ||
-		!strings.Contains(HelpFor("info"), "JSON 对象") || !strings.Contains(HelpFor("list"), "JSON 数组") {
-		t.Fatal("missing info usage or incorrect JSON help")
+	for _, name := range []string{"info", "status", "check"} {
+		usage := name + " <name> [-j | --json]"
+		help := HelpFor(name)
+		if !strings.Contains(root, "  "+usage) || !strings.Contains(help, "backrun "+usage) ||
+			!strings.Contains(help, "-j, --json") || !strings.Contains(help, "JSON 对象") {
+			t.Errorf("missing %s usage or incorrect JSON help", name)
+		}
+	}
+	for _, name := range []string{"list", "log"} {
+		if !strings.Contains(HelpFor(name), "JSON 数组") {
+			t.Errorf("incorrect %s JSON help", name)
+		}
 	}
 }
 
@@ -144,7 +176,7 @@ func TestOptionAliases(t *testing.T) {
 			}
 			seen[opt.long], seen[opt.short] = true, true
 			var tail []string
-			if (c.name == "info" || c.name == "check" || c.name == "repair") && opt != helpOption {
+			if (c.name == "info" || c.name == "status" || c.name == "check" || c.name == "repair") && opt != helpOption {
 				tail = []string{"demo"}
 			}
 			if c.name == "log" && opt.long == "--limit" {
@@ -182,7 +214,7 @@ func TestOptionAliases(t *testing.T) {
 			}
 		}
 	}
-	for _, args := range [][]string{{"list", "-j", "--help"}, {"list", "-h", "--json"}, {"info", "-j", "--help"}} {
+	for _, args := range [][]string{{"list", "-j", "--help"}, {"list", "-h", "--json"}, {"info", "-j", "--help"}, {"status", "demo", "-h"}} {
 		if r, err := Parse(args); err != nil || !r.Help {
 			t.Fatalf("%v: %+v %v", args, r, err)
 		}
@@ -195,7 +227,7 @@ func TestOptionAliases(t *testing.T) {
 }
 
 func TestOptionLikeOperands(t *testing.T) {
-	for _, name := range []string{"-h", "--help", "--", "-worker"} {
+	for _, name := range []string{"-h", "--help", "-j", "--json", "--", "-worker"} {
 		for _, command := range []string{"run", "status", "info", "remove", "get"} {
 			r, err := Parse([]string{command, "--", name})
 			if err != nil || r.Help || r.Name != name {
@@ -211,21 +243,21 @@ func TestOptionLikeOperands(t *testing.T) {
 
 func TestParseInvalid(t *testing.T) {
 	for _, args := range [][]string{
-		{"unknown"}, {"--help", "x"}, {"list", "--all"}, {"list", "--json", "x"},
+		{"unknown"}, {"--help", "x"}, {"list", "--all"}, {"list", "--json", "x"}, {"list", "-j", "--json"},
 		{"-v", "x"}, {"--version", "x"}, {"version", "x"}, {"version", "-j"},
 		{"check"}, {"check", "-j"}, {"check", ""}, {"check", "x", "y"}, {"check", "../x"},
-		{"check", "-j", "x", "--json"}, {"check", "x", "--dry-run"}, {"check", "x", "-j=false"},
+		{"check", "x", "--dry-run"}, {"check", "x", "-j=false"},
 		{"logs"}, {"log", ""}, {"log", "../x"}, {"log", "x", "y"}, {"log", "--name", "x"},
 		{"log", "-n"}, {"log", "--limit="}, {"log", "-n", "-1"}, {"log", "--limit=-0"},
 		{"log", "-n", "1.2"}, {"log", "-n", "9223372036854775808"}, {"log", "-n", "0", "--limit=2"},
-		{"log", "-j", "x", "--json"}, {"log", "x", "-j=true"}, {"log", "-n", "--json"},
+		{"log", "x", "-j=true"}, {"log", "-n", "--json"},
 		{"log", "x", "-s"}, {"log", "--system", "x"}, {"log", "-s", "--", "--reverse"},
 		{"log", "-r", "--reverse"}, {"log", "--system", "-s"}, {"log", "--system=true"}, {"log", "-r=1"},
 		{"repair", ""}, {"repair", "x", "y"}, {"repair", "-b"}, {"repair", "--rebind", "-d"},
 		{"repair", "x", "-d", "--dry-run"}, {"repair", "-b", "x", "--rebind"}, {"repair", "../x"},
 		{"repair", "x", "--rebind=true"}, {"repair", "-j"},
 		{"info"}, {"info", "-j"}, {"info", "--json", ""}, {"info", "../x"}, {"info", "x", "y"},
-		{"info", "-x", "demo"}, {"info", "demo", "-j"}, {"status", "-j", "demo"},
+		{"info", "-x", "demo"}, {"status"}, {"status", "-j"}, {"status", "--json", ""}, {"status", "x", "y"},
 		{"add"}, {"add", "x"}, {"add", "x", "--", "cmd"}, {"add", "x", "app.exe", "arg"},
 		{"add", "x", ""}, {"add", "../x", "app.exe"}, {"add", "x", "app.exe", "--", "\x00"},
 		{"get"}, {"get", ""}, {"get", "../x"}, {"get", "x", ""}, {"get", "x", "restart", "extra"},

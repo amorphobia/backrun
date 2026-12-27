@@ -1,0 +1,231 @@
+package instance
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"hash/crc32"
+	"time"
+	"unsafe"
+
+	"github.com/amorphobia/backrun/internal/version"
+	"golang.org/x/sys/windows"
+)
+
+// A pagefile-backed mapping lives only while there are handles or views.
+// Local works without SeCreateGlobalPrivilege. The scheduler's lifetime lock
+// ensures one writer. Readers never hold a lock that could stall supervision.
+const pageSize = 1024
+
+var openMapping = windows.NewLazySystemDLL("kernel32.dll").NewProc("OpenFileMappingW")
+
+func identity(name string) (*windows.SID, *uint16, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, nil, err
+	}
+	sid := user.User.Sid
+	key := fmt.Sprintf(`Local\Backrun-Instance-v1-%s-%x`, sid, sha256.Sum256([]byte(name)))
+	return sid, windows.StringToUTF16Ptr(key), nil
+}
+
+type snapshot struct {
+	Details
+	Created int64 // Supervisor creation time distinguishes reused PIDs.
+}
+
+type Publisher struct {
+	handle windows.Handle
+	view   uintptr
+	data   snapshot
+}
+
+func created(process windows.Handle) int64 {
+	var start, exit, kernel, user windows.Filetime
+	if windows.GetProcessTimes(process, &start, &exit, &kernel, &user) != nil {
+		return 0
+	}
+	return start.Nanoseconds()
+}
+
+// Publish is best effort. A nil publisher is safe to use on every path.
+func Publish(name string) *Publisher {
+	sid, key, err := identity(name)
+	if err != nil {
+		return nil
+	}
+	sd, err := windows.SecurityDescriptorFromString(fmt.Sprintf("O:%sD:P(A;;GA;;;%s)", sid, sid))
+	if err != nil {
+		return nil
+	}
+	attr := windows.SecurityAttributes{SecurityDescriptor: sd}
+	attr.Length = uint32(unsafe.Sizeof(attr))
+	// During restart an in-flight reader can briefly keep the old name
+	// alive. Never write into a pre-existing mapping or wait indefinitely.
+	var h windows.Handle
+	for attempt := 0; ; attempt++ {
+		h, err = windows.CreateFileMapping(windows.InvalidHandle, &attr, windows.PAGE_READWRITE, 0, pageSize, key)
+		if err == nil {
+			break
+		}
+		if h != 0 {
+			windows.CloseHandle(h)
+		}
+		if err != windows.ERROR_ALREADY_EXISTS || attempt == 5 {
+			return nil
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	view, err := windows.MapViewOfFile(h, windows.FILE_MAP_WRITE, 0, 0, pageSize)
+	if err != nil {
+		windows.CloseHandle(h)
+		return nil
+	}
+	p := &Publisher{handle: h, view: view}
+	p.data.Created = created(windows.CurrentProcess())
+	p.data.SupervisorPID = windows.GetCurrentProcessId()
+	p.data.Version = version.Number
+	p.data.Revision, p.data.Modified = version.Revision()
+	return p
+}
+
+func (p *Publisher) Close() {
+	if p != nil && p.view != 0 {
+		windows.UnmapViewOfFile(p.view)
+		windows.CloseHandle(p.handle)
+		p.view = 0
+	}
+}
+
+func (p *Publisher) Started(pid uint32) {
+	if p == nil {
+		return
+	}
+	if !p.data.StartedAt.IsZero() {
+		p.data.RestartCount++
+	}
+	p.data.Phase = Running
+	p.data.ProcessPID = &pid
+	p.data.StartedAt = time.Now()
+	p.data.UptimeSeconds = 0
+	p.data.NextRestartAt = nil
+	p.send()
+}
+
+func (p *Publisher) HandedOff() {
+	if p != nil && p.data.Phase == Running {
+		p.data.Phase = Handoff
+		p.data.ProcessPID = nil
+		p.send()
+	}
+}
+
+func (p *Publisher) WaitingUntil(ended, next time.Time) {
+	if p != nil {
+		p.data.Phase = Waiting
+		p.data.ProcessPID = nil
+		p.data.UptimeSeconds = int64(ended.Sub(p.data.StartedAt) / time.Second)
+		p.data.NextRestartAt = &next
+		p.send()
+	}
+}
+
+// A checksum over the entire fixed-size payload lets a reader discard a
+// torn copy during a transition. Only copy to/from our own mapped view.
+func (p *Publisher) send() {
+	if p.view == 0 {
+		return
+	}
+	var page [pageSize]byte
+	payload, err := json.Marshal(p.data)
+	if err != nil || len(payload) > len(page)-4 {
+		p.Close()
+		return
+	}
+	copy(page[4:], payload)
+	binary.LittleEndian.PutUint32(page[:], crc32.ChecksumIEEE(page[4:]))
+	var n uintptr
+	if windows.WriteProcessMemory(windows.CurrentProcess(), p.view, &page[0], pageSize, &n) != nil || n != pageSize {
+		p.Close()
+	}
+}
+
+// Read never creates an object. Only accept a snapshot owned by the current
+// user and published by a still-live supervisor.
+func Read(name string) *Details {
+	var page [pageSize]byte
+	if !readPage(name, &page) {
+		return nil
+	}
+	return decode(page[:])
+}
+
+// Release the mapping before parsing the data or checking process lifetime.
+func readPage(name string, page *[pageSize]byte) bool {
+	sid, key, err := identity(name)
+	if err != nil {
+		return false
+	}
+	raw, _, _ := openMapping.Call(windows.FILE_MAP_READ|windows.READ_CONTROL, 0, uintptr(unsafe.Pointer(key)))
+	if raw == 0 {
+		return false
+	}
+	h := windows.Handle(raw)
+	defer windows.CloseHandle(h)
+	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+	owner, _, err := sd.Owner()
+	if err != nil || owner == nil || !sid.Equals(owner) {
+		return false
+	}
+	view, err := windows.MapViewOfFile(h, windows.FILE_MAP_READ, 0, 0, pageSize)
+	if err != nil {
+		return false
+	}
+	defer windows.UnmapViewOfFile(view)
+	var n uintptr
+	return windows.ReadProcessMemory(windows.CurrentProcess(), view, &page[0], pageSize, &n) == nil && n == pageSize
+}
+
+func decode(page []byte) *Details {
+	if len(page) != pageSize || binary.LittleEndian.Uint32(page) != crc32.ChecksumIEEE(page[4:]) {
+		return nil
+	}
+	var s snapshot
+	if json.Unmarshal(bytes.TrimRight(page[4:], "\x00"), &s) != nil || s.Created == 0 || s.StartedAt.IsZero() || s.Version == "" {
+		return nil
+	}
+	switch s.Phase {
+	case Running:
+		if s.ProcessPID == nil || *s.ProcessPID == 0 || s.NextRestartAt != nil {
+			return nil
+		}
+	case Handoff:
+		if s.ProcessPID != nil || s.NextRestartAt != nil {
+			return nil
+		}
+	case Waiting:
+		if s.ProcessPID != nil || s.NextRestartAt == nil || s.UptimeSeconds < 0 {
+			return nil
+		}
+	default:
+		return nil
+	}
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, s.SupervisorPID)
+	if err != nil {
+		return nil
+	}
+	defer windows.CloseHandle(process)
+	state, err := windows.WaitForSingleObject(process, 0)
+	if err != nil || state != uint32(windows.WAIT_TIMEOUT) || created(process) != s.Created {
+		return nil
+	}
+	if s.Phase != Waiting {
+		s.UptimeSeconds = max(0, int64(time.Since(s.StartedAt)/time.Second))
+	}
+	return &s.Details
+}

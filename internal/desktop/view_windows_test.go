@@ -4,9 +4,11 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/egoist/mygo/ui"
 )
@@ -121,6 +123,57 @@ func TestTaskWindow(t *testing.T) {
 		tt.Frame()
 		if !tt.HasText("无法读取任务") || tt.HasText("启动") {
 			t.Fatal(tt.Texts())
+		}
+	}
+}
+
+func TestInstanceOverview(t *testing.T) {
+	for _, modern := range []bool{true, false} {
+		m := newManager()
+		tasks := exampleTasks()
+		tasks[1].State = "Running"
+		m.setTasks(tasks, "")
+		pid := uint32(12008)
+		start := time.Date(2026, 12, 27, 8, 1, 2, 0, time.Local)
+		next := start.Add(70 * time.Second)
+		m.instances = map[string]*instance.Details{
+			tasks[0].Name: {Phase: instance.Running, ProcessPID: &pid, SupervisorPID: 7744,
+				StartedAt: start, UptimeSeconds: 65, RestartCount: 3, Version: "0.11.0", Revision: "abcdef012345"},
+			tasks[1].Name: {Phase: instance.Handoff, SupervisorPID: 8877, StartedAt: start, Version: "0.11.0"},
+		}
+		tt := ui.NewTester(func(c *ui.Context) { applyTheme(c, modern); m.content(c) }, 704, 380)
+		check := func(labels ...string) {
+			t.Helper()
+			for _, label := range labels {
+				if !tt.HasText(label) {
+					t.Fatalf("missing %q (modern %t): %v", label, modern, tt.Texts())
+				}
+			}
+		}
+		check("首进程运行中", "PID 12008", "PID 7744", "0.11.0", "abcdef0", "本轮启动", "08:01:02", "00:01:05", "3 次")
+		if err := tt.Click(tasks[1].Name); err != nil {
+			t.Fatal(err)
+		}
+		check("后继进程运行中", "PID 8877")
+		if tt.HasText("12008") || tt.HasText("7744") {
+			t.Fatal("previous instance retained", tt.Texts())
+		}
+
+		m.instances[tasks[1].Name] = &instance.Details{Phase: instance.Waiting, SupervisorPID: 8877, StartedAt: start,
+			UptimeSeconds: 65, NextRestartAt: &next, Version: "0.11.0"}
+		tt.Frame()
+		check("等待自动重启", "上轮启动", "00:01:05", "下次重启", "08:02:12")
+		delete(m.instances, tasks[1].Name)
+		tt.Frame()
+		check("运行实例", "未知")
+		if tt.HasText("下次重启") || tt.HasText("8877") {
+			t.Fatal("missing snapshot retained old details", tt.Texts())
+		}
+		tasks[1].State = "Ready"
+		m.setTasks(tasks, "")
+		tt.Frame()
+		if tt.HasText("运行实例") || tt.HasText("运行阶段") {
+			t.Fatal("stopped task showed instance details", tt.Texts())
 		}
 	}
 }

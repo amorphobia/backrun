@@ -80,7 +80,7 @@ func TestSupervisorChild(t *testing.T) {
 	case "supervise":
 		c := helper(t, ".", "handoff", "10s")
 		log := &events{write: func(_ uint32, msg string) error { _, err := fmt.Fprintln(os.Stderr, msg); return err }}
-		os.Exit(int(run(c, log, allowRetry)))
+		os.Exit(int(run(c, log, nil, allowRetry)))
 	case "retry":
 		if len(args) > 0 && args[0] == "environment" {
 			io.WriteString(os.Stdout, os.Getenv("BACKRUN_TEST_ATTEMPT"))
@@ -121,7 +121,7 @@ func once(t *testing.T, c config.Config, want uint32) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, f := runOnce(c, env, discardEvents())
+	code, f := runOnce(c, env, discardEvents(), nil)
 	if f != nil {
 		t.Fatalf("%s failed: %v", f.stage, f.err)
 	}
@@ -231,7 +231,7 @@ func TestRejectedJobCannotRun(t *testing.T) {
 	if f := std.prepare(c); f != nil {
 		t.Fatal(f.err)
 	}
-	if p, f := launch(c, std, windows.InvalidHandle, nil); f == nil {
+	if p, f := launch(c, std, windows.InvalidHandle, nil, nil); f == nil {
 		windows.TerminateProcess(p, 1)
 		windows.CloseHandle(p)
 		t.Fatal("process created with invalid Job")
@@ -262,7 +262,7 @@ func TestRetry(t *testing.T) {
 	c.Stdout = filepath.Join(dir, "out")
 	c.Restart, c.RestartDelay = "on-failure", "30ms"
 	start := time.Now()
-	if code := run(c, discardEvents(), allowRetry); code != 0 || time.Since(start) < 30*time.Millisecond {
+	if code := run(c, discardEvents(), nil, allowRetry); code != 0 || time.Since(start) < 30*time.Millisecond {
 		t.Fatalf("retry exit %d after %s", code, time.Since(start))
 	}
 	if got := read(t, c.Stdout); got != "roundround" {
@@ -275,7 +275,7 @@ func TestBlockedRetry(t *testing.T) {
 	c := helper(t, dir, "retry")
 	c.Stdout = filepath.Join(dir, "out")
 	c.Restart, c.RestartDelay = "always", "1ms"
-	code := run(c, discardEvents(), func() error { return windows.ERROR_TIMEOUT })
+	code := run(c, discardEvents(), nil, func() error { return windows.ERROR_TIMEOUT })
 	if code != failureBase|eventlog.Config || read(t, c.Stdout) != "round" {
 		t.Fatalf("retry guard ignored: %#x", code)
 	}
@@ -286,14 +286,14 @@ func TestStartupFailuresDoNotRetry(t *testing.T) {
 	c := helper(t, dir, "mark")
 	c.Restart, c.RestartDelay = "always", "1ms"
 	c.Stderr = dir
-	if code := run(c, discardEvents(), allowRetry); code != failureBase|eventlog.Stream {
+	if code := run(c, discardEvents(), nil, allowRetry); code != failureBase|eventlog.Stream {
 		t.Fatalf("redirect failure code %#x", code)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "started")); !os.IsNotExist(err) {
 		t.Fatal("target started with invalid redirect")
 	}
 	c.Executable, c.Stderr = filepath.Join(dir, "missing.exe"), ""
-	if code := run(c, discardEvents(), allowRetry); code != failureBase|eventlog.Process {
+	if code := run(c, discardEvents(), nil, allowRetry); code != failureBase|eventlog.Process {
 		t.Fatalf("process failure code %#x", code)
 	}
 }
@@ -350,7 +350,7 @@ func TestLifecycleEvents(t *testing.T) {
 				}
 				return windows.ERROR_ACCESS_DENIED
 			}}
-			if code := run(c, log, allowRetry); code != tc.code || !slices.Equal(got, tc.ids) {
+			if code := run(c, log, nil, allowRetry); code != tc.code || !slices.Equal(got, tc.ids) {
 				t.Errorf("exit %#x events %v, want %#x %v", code, got, tc.code, tc.ids)
 			}
 		})

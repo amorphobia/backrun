@@ -78,10 +78,15 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 		}
 	}
 	switch r.Command {
-	case "repair", "check", "log":
+	case "list":
+		if len(operands) != 0 {
+			return errors.New("list 不接受任务名")
+		}
+		return nil
+	case "info", "status", "check", "repair", "log":
 		if len(operands) == 0 {
-			if r.Command == "check" {
-				return errors.New("check 需要一个任务名")
+			if r.Command != "repair" && r.Command != "log" {
+				return fmt.Errorf("%s 需要一个任务名", r.Command)
 			}
 			if r.Rebind {
 				return errors.New("--rebind 必须指定一个已停止的任务")

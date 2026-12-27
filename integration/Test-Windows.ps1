@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -517,7 +517,7 @@ function Test-T14([string] $Name) {
     $before = $task.Xml
     $json = Invoke-CLI @('info', '-j', $Name)
     $sourceExe = (Resolve-Path -LiteralPath $Exe).ProviderPath
-    Assert-Result ($json -ceq (Invoke-CLI @('info', '--json', $Name) -Program $sourceExe)) 'info JSON aliases or supervisor paths differ'
+    Assert-Result ($json -ceq (Invoke-CLI @('info', $Name, '--json') -Program $sourceExe)) 'info JSON aliases or supervisor paths differ'
     $info = ConvertFrom-Json -InputObject $json -NoEnumerate
     Assert-Result ($info -is [pscustomobject] -and $info.name -ceq $Name -and $info.state -ceq 'Ready' -and
         $info.executable -ceq $helper -and $info.supervisor -ceq $runner -and $info.taskPath -ceq $task.Path) 'Unexpected info task identity or state'
@@ -886,6 +886,76 @@ function Test-T21([string] $Name) {
     }
     Assert-Result ((Invoke-CLI @('log', $Name, '-j')) -ceq '[]') 'Named task history included management events'
     $null = Invoke-CLI @('log', '--system', $Name) -Fail
+}
+
+function Wait-RuntimePhase([string] $Name, [string] $Phase) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        $status = Invoke-CLI @('status', $Name.ToLowerInvariant(), '-j') | ConvertFrom-Json
+        if ($null -ne $status.runtime -and $status.runtime.phase -ceq $Phase) {
+            Assert-Result ($status.name -ceq $Name -and $status.state -ceq 'Running') "Lost scheduler state during $Phase"
+            return $status.runtime
+        }
+        Start-Sleep -Milliseconds 100
+    } while ($timer.Elapsed.TotalSeconds -lt 10)
+    throw "Timed out waiting for $Name runtime phase $Phase"
+}
+
+function Test-T22([string] $Name) {
+    New-Demo $Name -Code 23 -Hold '3s' -Extra @('--probe-runtime', 'private-arg-22')
+    $null = Invoke-CLI @('set', $Name, 'restart', 'on-failure')
+    $null = Invoke-CLI @('set', $Name, 'restart-delay', '4s')
+    $before = (Get-Task $Name).Xml
+    $json = Invoke-CLI @('status', '--json', $Name)
+    Assert-Result ($json -ceq (Invoke-CLI @('status', $Name, '-j')) -and !$json.Contains('private-arg-22')) 'status JSON aliases differ or arguments exposed'
+    $fresh = ConvertFrom-Json -InputObject $json -NoEnumerate
+    Assert-Result ($fresh -is [pscustomobject] -and $fresh.name -ceq $Name -and $fresh.state -ceq 'Ready' -and
+        !$fresh.autostart -and $null -eq $fresh.lastRun -and $null -eq $fresh.lastResult -and $null -eq $fresh.runtime) 'Unexpected fresh status'
+
+    $null = Invoke-CLI @('start', $Name)
+    $first = Wait-Observation $Name
+    $live = Wait-RuntimePhase $Name 'running'
+    $info = Invoke-CLI @('info', $Name, '--json') -Program (Resolve-Path -LiteralPath $Exe).ProviderPath | ConvertFrom-Json
+    $build = Invoke-CLI @('version')
+    Assert-Result ($live.version -match '^\d+\.\d+\.\d+$' -and $build.StartsWith("Backrun $($live.version)") -and
+        $live.revision -is [string] -and (!$live.revision -or $build.Contains($live.revision)) -and
+        $live.modified -is [bool]) 'Unexpected supervisor build metadata'
+    Assert-Result ($live.supervisorPid -eq $first.Parent -and $live.processPid -eq $first.PID -and
+        $live.startedAt -and $live.uptimeSeconds -ge 0 -and $live.restartCount -eq 0 -and $null -eq $live.nextRestartAt -and
+        $info.runtime.supervisorPid -eq $first.Parent -and $info.runtime.processPid -eq $first.PID -and
+        $info.runtime.startedAt -eq $live.startedAt) 'Wrong first round or inconsistent runtime from another CLI copy'
+    $text = Invoke-CLI @('status', $Name)
+    Assert-Result ($text.Contains([string]$first.Parent) -and $text.Contains([string]$first.PID) -and
+        !$text.Contains('private-arg-22')) 'Missing PIDs or unexpected arguments in text status'
+
+    # Release only this starter. Its successor stays in the Job after the starter exits.
+    [IO.File]::WriteAllText((Join-Path $scratch "$Name.release-$($first.PID)"), '')
+    $child = Wait-Observation $Name 1 child
+    $handoff = Wait-RuntimePhase $Name 'handoff'
+    Assert-Result ((Test-Alive $child.PID) -and $handoff.supervisorPid -eq $first.Parent -and
+        $null -eq $handoff.processPid -and $handoff.startedAt -eq $live.startedAt -and
+        $null -eq $handoff.nextRestartAt -and $handoff.restartCount -eq 0) 'Handoff reported stale PID or a premature restart'
+
+    $null = Wait-Observation $Name 1 done
+    $waiting = Wait-RuntimePhase $Name 'waiting'
+    Start-Sleep -Milliseconds 1100
+    $still = (Invoke-CLI @('info', '-j', $Name) | ConvertFrom-Json).runtime
+    Assert-Result ($waiting.supervisorPid -eq $first.Parent -and $null -eq $waiting.processPid -and
+        $waiting.restartCount -eq 0 -and $waiting.nextRestartAt -and $waiting.uptimeSeconds -ge 2 -and
+        $still.phase -ceq 'waiting' -and $still.nextRestartAt -eq $waiting.nextRestartAt -and
+        $still.uptimeSeconds -eq $waiting.uptimeSeconds) 'Incorrect restart deadline or uptime included retry delay'
+
+    $second = Wait-Observation $Name 2
+    $again = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($again.supervisorPid -eq $first.Parent -and $again.processPid -eq $second.PID -and
+        $again.startedAt -ne $live.startedAt -and $again.restartCount -eq 1 -and $null -eq $again.nextRestartAt) 'Automatic restart retained stale round details'
+    $null = Invoke-CLI @('stop', $Name)
+    foreach ($command in 'status', 'info') {
+        $stopped = Invoke-CLI @($command, $Name, '--json') | ConvertFrom-Json
+        Assert-Result ($stopped.state -ceq 'Ready' -and $null -eq $stopped.runtime) "$command retained runtime after stop"
+    }
+    Assert-Result ((Get-Task $Name).Xml -ceq $before) 'Runtime changed the task definition'
+    Remove-Demo $Name
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

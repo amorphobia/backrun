@@ -2,6 +2,14 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-27 0.11 运行实例详情
+
+- 在 `7df71e8` 基础上运行 `go generate .` 并构建。`dist\backrun.exe` 为 12,330,496 字节，SHA-256 为 `85FAC60AFFA2D933E883A81956EDFC261768D4C8ECB46D00D51EFAAE284FEE1F`。CLI 和 Windows 文件版本均为 `0.11.0`。
+- 全量 Go 测试、`go vet ./...` 及入口包、instance、cli、desktop、supervisor、core 的竞态检测通过。覆盖读取期间重启、快照不完整、监管器 PID 复用和无实例数据的回退。MyGo 离线测试检查两种窗口风格、窄窗口、任务切换和三种运行阶段。
+- [T02](scripts/Test-Terminal.ps1) 验证三个终端及 19 个命令的帮助，缺少任务名的 `info -j`、`status -j`、`check -j` 返回 2。[参数测试](internal/cli/parse_test.go) 覆盖 `info`、`status`、`check`、`log` 的长短选项前置、后置和 `--` 转义。
+- 普通账户下的 [T05、T06、T08、T14、T18、T20、T22](integration/Test-Windows.ps1) 通过。T22 使用两份 EXE 查询同一临时任务，逐项核实首进程和监管器 PID、后继进程接棒、等待重启期间时长冻结、计划时间、自动重启计数与停止后的 `runtime: null`。任务 XML 未变，复核两轮临时任务及目录均已清理。
+- 用新版查询仍由 0.10 监管的任务，调度器状态为 `Running`，实例详情显示未知。更换 EXE 前后监管器和目标进程的 PID 及启动时间保持不变。未在 Windows Server 或跨登录会话实测。
+
 ## 2026-12-27 应用图标
 
 - 在 `9f9337d` 基础上执行 `go generate .`，全量 Go 测试、`go vet ./...` 和 `go vet ./assets/generate.go` 通过。[图标测试](resources_windows_test.go) 从测试程序中读取 ID 1 的图标组，逐项对照 [SVG 源文件](assets/backrun.svg) 的渲染结果。

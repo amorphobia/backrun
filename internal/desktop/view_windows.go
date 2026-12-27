@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/egoist/mygo/ui"
 )
@@ -226,7 +228,7 @@ func (m *manager) details(c *ui.Context, task scheduler.Task) {
 		body.Children(func() {
 			switch m.page {
 			case detailOverview:
-				overview(c, task)
+				overview(c, task, m.instances[task.Name])
 			case detailProcess:
 				m.process(c, task)
 			case detailCheck:
@@ -255,13 +257,40 @@ func (m *manager) details(c *ui.Context, task scheduler.Task) {
 }
 
 func property(c *ui.Context, label, value string) {
-	ui.Row(c).FillWidth().Padding(8, 0).Gap(8).AlignItems(ui.Start).Children(func() {
+	ui.Row(c).FillWidth().Padding(6, 0).Gap(8).AlignItems(ui.Start).Children(func() {
 		ui.Text(c, label).Width(82).Shrink(0).TextColor(c.Theme().TextMuted)
 		ui.Text(c, value).Grow(1).Basis(0).Selectable()
 	})
 }
 
-func overview(c *ui.Context, task scheduler.Task) {
+func instanceOverview(c *ui.Context, d *instance.Details) {
+	if d == nil {
+		property(c, "运行实例", "未知")
+		return
+	}
+	phase := d.PhaseText()
+	if d.ProcessPID != nil {
+		phase += fmt.Sprintf(" · PID %d", *d.ProcessPID)
+	}
+	property(c, "运行阶段", phase)
+	start := "本轮启动"
+	if d.Phase == instance.Waiting {
+		start = "上轮启动"
+	}
+	property(c, start, d.StartedAt.Local().Format(time.DateTime)+" · 运行 "+d.UptimeText())
+	retries := fmt.Sprintf("%d 次", d.RestartCount)
+	if d.NextRestartAt != nil {
+		retries += " · 下次重启 " + d.NextRestartAt.Local().Format(time.DateTime)
+	}
+	property(c, "自动重启", retries)
+	property(c, "当前监管器", fmt.Sprintf("PID %d · %s", d.SupervisorPID, d.BuildText()))
+}
+
+func overview(c *ui.Context, task scheduler.Task, details *instance.Details) {
+	if task.Active() {
+		instanceOverview(c, details)
+		ui.Divider(c)
+	}
 	cfg := task.Config
 	property(c, "目标程序", cfg.Executable)
 	property(c, "工作目录", cfg.Directory())
@@ -274,7 +303,7 @@ func overview(c *ui.Context, task scheduler.Task) {
 	if cfg.Policy() != "never" {
 		policy = map[string]string{"on-failure": "失败时", "always": "始终"}[cfg.Policy()] + "，延迟 " + cfg.Delay().String()
 	}
-	property(c, "自动重启", policy)
+	property(c, "重启策略", policy)
 	ui.Divider(c)
 	property(c, "上次运行", cmp.Or(task.LastRun, "未知"))
 	result := "未知"

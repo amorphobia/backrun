@@ -6,16 +6,28 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
+	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/winargs"
 )
 
+// status exposes only scheduler state and live instance details, never the
+// target's command line, files or environment.
+type taskStatus struct {
+	Name       string            `json:"name"`
+	State      string            `json:"state"`
+	Autostart  bool              `json:"autostart"`
+	LastRun    *string           `json:"lastRun"`
+	LastResult *uint32           `json:"lastResult"`
+	Runtime    *instance.Details `json:"runtime"`
+}
+
 type taskInfo struct {
-	Name             string       `json:"name"`
+	taskStatus
 	Description      string       `json:"description"`
-	State            string       `json:"state"`
-	Autostart        bool         `json:"autostart"`
 	Executable       string       `json:"executable"`
 	Arguments        []string     `json:"arguments"`
 	WorkingDirectory string       `json:"workingDirectory"`
@@ -25,10 +37,18 @@ type taskInfo struct {
 	Stderr           string       `json:"stderr"`
 	Restart          string       `json:"restart"`
 	RestartDelay     string       `json:"restartDelay"`
-	LastRun          *string      `json:"lastRun"`
-	LastResult       *uint32      `json:"lastResult"`
 	Supervisor       string       `json:"supervisor"`
 	TaskPath         string       `json:"taskPath"`
+}
+
+func describeStatus(t scheduler.Task) taskStatus {
+	s := taskStatus{Name: t.Name, State: t.State, Autostart: t.Config.Autostart, LastResult: t.LastResult}
+	if t.LastRun != "" {
+		// Task Scheduler supplies local wall time without a UTC offset.
+		local := strings.Replace(t.LastRun, " ", "T", 1)
+		s.LastRun = &local
+	}
+	return s
 }
 
 func historyText(t scheduler.Task) (string, string) {
@@ -43,6 +63,46 @@ func argumentText(args []string) string {
 	return cmp.Or(winargs.Format(args), "（无）")
 }
 
+func runtimeText(t scheduler.Task, d *instance.Details, sep string) string {
+	var b strings.Builder
+	row := func(label string, value any) { fmt.Fprintf(&b, "%s%s%v\n", label, sep, value) }
+	if d == nil {
+		if t.Active() {
+			row("运行实例", "未知")
+		}
+		return b.String()
+	}
+	row("运行阶段", d.PhaseText())
+	row("监管进程", fmt.Sprintf("PID %d", d.SupervisorPID))
+	row("监管版本", singleLine(d.BuildText()))
+	if d.ProcessPID != nil {
+		row("目标进程", fmt.Sprintf("PID %d", *d.ProcessPID))
+	}
+	round := "本轮"
+	if d.Phase == instance.Waiting {
+		round = "上轮"
+	}
+	row(round+"启动", d.StartedAt.Local().Format(time.DateTime))
+	row(round+"时长", d.UptimeText())
+	row("自动重启", fmt.Sprintf("%d 次", d.RestartCount))
+	if d.NextRestartAt != nil {
+		row("下次重启", d.NextRestartAt.Local().Format(time.DateTime))
+	}
+	return b.String()
+}
+
+func status(out io.Writer, t scheduler.Task, asJSON bool) error {
+	s := describeStatus(t)
+	s.Runtime = core.Runtime(t)
+	if asJSON {
+		return json.NewEncoder(out).Encode(s)
+	}
+	last, result := historyText(t)
+	_, err := fmt.Fprintf(out, "任务\t%s\n调度器状态\t%s\n登录自启\t%t\n上次运行\t%s\n上次结果\t%s\n%s",
+		s.Name, s.State, s.Autostart, last, result, runtimeText(t, s.Runtime, "\t"))
+	return err
+}
+
 func describeTask(t scheduler.Task) taskInfo {
 	// Resolve defaults and retain saved values exactly as get would.
 	values := make(map[string]string)
@@ -50,25 +110,21 @@ func describeTask(t scheduler.Task) taskInfo {
 		values[setting.Key] = setting.Value
 	}
 	return taskInfo{
-		Name: t.Name, Description: t.Config.Description, State: t.State, Autostart: t.Config.Autostart,
+		taskStatus: describeStatus(t), Description: t.Config.Description,
 		Executable: t.Config.Executable, Arguments: t.Config.Arguments, WorkingDirectory: values["working-directory"],
 		Environment: summarizeEnv(t.Config),
 		Stdin:       values["stdin"], Stdout: values["stdout"], Stderr: values["stderr"],
 		Restart: values["restart"], RestartDelay: values["restart-delay"],
-		LastResult: t.LastResult, Supervisor: t.Command, TaskPath: scheduler.TaskPath(t.Name),
+		Supervisor: t.Command, TaskPath: scheduler.TaskPath(t.Name),
 	}
 }
 
 func info(out io.Writer, t scheduler.Task, asJSON bool) error {
 	item := describeTask(t)
+	item.Runtime = core.Runtime(t)
 	if asJSON {
 		if item.Arguments == nil {
 			item.Arguments = []string{}
-		}
-		if t.LastRun != "" {
-			// Task Scheduler supplies local wall time without a UTC offset.
-			local := strings.Replace(t.LastRun, " ", "T", 1)
-			item.LastRun = &local
 		}
 		return json.NewEncoder(out).Encode(item)
 	}
@@ -95,9 +151,9 @@ func info(out io.Writer, t scheduler.Task, asJSON bool) error {
 
 监管程序    %s
 计划任务    %s
-`, item.Name, cmp.Or(singleLine(item.Description), "（无）"), item.State, item.Autostart,
+%s`, item.Name, cmp.Or(singleLine(item.Description), "（无）"), item.State, item.Autostart,
 		item.Executable, argumentText(item.Arguments), item.WorkingDirectory, envText(item.Environment),
 		item.Stdin, item.Stdout, item.Stderr, item.Restart, item.RestartDelay,
-		last, result, item.Supervisor, item.TaskPath)
+		last, result, item.Supervisor, item.TaskPath, runtimeText(t, item.Runtime, "    "))
 	return err
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
 	"github.com/amorphobia/backrun/internal/eventlog"
+	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/taskfile"
 	"github.com/egoist/mygo"
@@ -41,6 +42,7 @@ func Show() error {
 type manager struct {
 	window                   *mygo.Window
 	tasks                    []scheduler.Task
+	instances                map[string]*instance.Details
 	list                     ui.ListState
 	selected, page           int
 	reveal, editing, writing bool
@@ -113,6 +115,14 @@ func (m *manager) refresh(prefer string) {
 			tasks, warnings, err = s.List()
 			s.Close()
 		}
+		// Publish the live details with the same list snapshot. A selection
+		// change then needs no I/O and cannot show the previous task's PID.
+		instances := make(map[string]*instance.Details)
+		for _, task := range tasks {
+			if task.Active() {
+				instances[task.Name] = core.Runtime(task)
+			}
+		}
 		m.window.Update(func() {
 			if id != m.refreshID || m.window.IsDestroyed() {
 				return
@@ -125,6 +135,7 @@ func (m *manager) refresh(prefer string) {
 				reportGUIError("读取任务列表", err)
 			}
 			m.loadErr = err
+			m.instances = instances
 			if err == nil {
 				m.warnings = warnings
 				m.setTasks(tasks, prefer)
@@ -208,6 +219,7 @@ func (m *manager) change(action string, t scheduler.Task) {
 				showError(m.window, "执行 "+action, err)
 			} else {
 				m.message = t.Name + " · " + map[string]string{"remove": "已删除", "start": "已请求启动", "stop": "已停止", "restart": "已请求重启"}[action]
+				delete(m.instances, t.Name)
 			}
 			m.checks = nil
 			m.events.current = nil

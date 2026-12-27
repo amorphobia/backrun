@@ -80,7 +80,7 @@ func TestEnvironmentRetrySnapshot(t *testing.T) {
 	c.Stdout = filepath.Join(c.Directory(), "attempts")
 	c.Restart, c.RestartDelay = "on-failure", "1ms"
 	c.Environment = []config.EnvVar{{Name: "BACKRUN_TEST_ATTEMPT", Value: "prefix;%BACKRUN_TEST_ATTEMPT%", Expand: true}}
-	code := run(c, discardEvents(), func() error {
+	code := run(c, discardEvents(), nil, func() error {
 		return os.Setenv("BACKRUN_TEST_ATTEMPT", "new")
 	})
 	if code != 0 || read(t, c.Stdout) != "prefix;oldprefix;old" {
@@ -93,7 +93,7 @@ func TestEnvironmentErrorRedacted(t *testing.T) {
 	log := &events{write: func(_ uint32, text string) error { msg = text; return windows.ERROR_ACCESS_DENIED }}
 	c := helper(t, t.TempDir(), "mark")
 	c.Environment = []config.EnvVar{{Name: "BACKRUN_TEST_BAD", Value: "sensitive\x00value"}}
-	code := run(c, log, allowRetry)
+	code := run(c, log, nil, allowRetry)
 	if code != failureBase|eventlog.Config || msg == "" || strings.Contains(msg, "sensitive") {
 		t.Fatal("invalid environment leaked details or did not fail as a configuration error")
 	}

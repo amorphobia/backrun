@@ -79,6 +79,22 @@ func main() {
 	input, err := io.ReadAll(os.Stdin)
 	check(err)
 	record("start", input)
+	// T22 inspects the live starter before it hands off to its successor.
+	// Bound the wait even if the test terminal disappears.
+	if len(os.Args) > 4 && os.Args[4] == "--probe-runtime" {
+		release := fmt.Sprintf("%s.release-%d", os.Args[1], os.Getpid())
+		deadline := time.Now().Add(45 * time.Second)
+		for {
+			_, err := os.Stat(release)
+			if err == nil {
+				break
+			}
+			if !os.IsNotExist(err) || time.Now().After(deadline) {
+				check(err)
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}
 	// Include non-UTF-8 bytes to catch text conversions and missing flushes.
 	_, err = os.Stdout.Write([]byte{0xff, 'O', 0, '\n'})
 	check(err)
