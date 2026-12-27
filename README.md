@@ -363,6 +363,19 @@ $report.checks | Where-Object level -ne 'ok'
 
 每个监管实例对相同事件 ID 每分钟最多写一次。日志写入失败不会改变任务结果。在任务计划程序中直接结束实例或强制终止监管器时，可能没有停止记录。Backrun 不安装系统级事件源或消息资源，事件查看器可能提示找不到描述，可在“Windows 日志 → 应用程序”的事件“详细信息”中查看原始字符串。
 
+## 下载与自动发布
+
+[正式版](https://github.com/amorphobia/backrun/releases/latest)和 [master 预览版](https://github.com/amorphobia/backrun/releases/tag/latest)均提供 Windows x64 的 `backrun.exe`、校验文件 `backrun.exe.sha256` 和 `LICENSE`。可用 `Get-FileHash .\backrun.exe -Algorithm SHA256` 核对下载文件。
+
+[GitHub Actions](.github/workflows/release.yml) 在 Windows 上生成资源、运行静态检查和全量 Go 单元测试、构建 EXE，再用 Windows PowerShell、PowerShell 7 和 CMD 测试命令行。全部通过后发布同一份 EXE。
+
+| 推送内容 | 发布行为 |
+|---|---|
+| `master` 分支 | 将固定 Git 标签 `latest` 移到通过测试的分支头，更新同名预发布。程序版本沿用源码中的版本号，可用 `backrun version` 核对 Git 提交。 |
+| `vX.Y.Z` 标签 | 发布到该标签的正式 Release。例如 `v1.2.3` 会将程序版本和 Windows 文件版本设为 `1.2.3`，保留其他标签的制品。 |
+
+发布任务只使用仓库自带的 `GITHUB_TOKEN`。仓库需允许工作流写入 Release、更新 `latest` 标签及替换同名制品。重跑旧构建时，如果分支或标签已指向其他提交，就会跳过发布。
+
 ## 从源码构建
 
 在 Windows x64 上安装 Go 1.27.3 或以上版本和 MinGW-w64，确保 `go` 和 `windres` 均在 `PATH` 中。本轮使用 Go 1.27.5。在仓库根目录依次执行以下命令。
