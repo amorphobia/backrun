@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -27,7 +27,7 @@ function Wait-Result([scriptblock] $Condition, [string] $Message, [int] $Seconds
 
 # Explicitly wait and inspect each exit code. ArgumentList preserves the
 # Windows argv boundary even when the invoking shell would drop empty strings.
-function Invoke-CLI([string[]] $Argv, [switch] $Fail, [string] $Program = $runner) {
+function Invoke-CLI([string[]] $Argv, [switch] $Fail, [string] $Program = $runner, [switch] $CheckError) {
     $info = [Diagnostics.ProcessStartInfo]::new($Program)
     $info.UseShellExecute = $false
     $info.WorkingDirectory = $scratch
@@ -45,7 +45,9 @@ function Invoke-CLI([string[]] $Argv, [switch] $Fail, [string] $Program = $runne
         }
         $text = $output.Result.Trim()
         $err = $diagnostic.Result.Trim()
-        if ($Fail) {
+        if ($CheckError) {
+            Assert-Result ($proc.ExitCode -eq 1 -and $text.Length -gt 0) "Expected a check report and exit 1 for $Argv"
+        } elseif ($Fail) {
             Assert-Result ($proc.ExitCode -ne 0 -and $err.Length -gt 0) "Expected a nonzero exit and stderr for $Argv"
         } else {
             Assert-Result ($proc.ExitCode -eq 0) "Exit $($proc.ExitCode) for $Argv | $err"
@@ -71,7 +73,7 @@ function Confirm-TestTask([string] $Name) {
     $action = $def.Actions.Item(1)
     $safe = $Name.StartsWith("$prefix ") -and $task.Path -eq "\Backrun\$Name" -and
         $def.RegistrationInfo.Source -ceq 'Backrun' -and (Test-Principal $def.Principal.UserId) -and
-        $def.Actions.Count -eq 1 -and $action.Type -eq 0 -and $action.Path -in @($original, $moved) -and
+        $def.Actions.Count -eq 1 -and $action.Type -eq 0 -and $action.Path -in @($original, $moved, $repairCopy) -and
         $action.Arguments -eq ('run "{0}"' -f $Name)
     Assert-Result $safe "Unrecognized task. Refusing to manage $Name"
     return $task
@@ -161,6 +163,8 @@ function Test-T03([string] $Name) {
         $before = $foreign.Xml
         $null = Invoke-CLI @('add', $Name, $helper) -Fail
         $null = Invoke-CLI @('remove', $Name) -Fail
+        $null = Invoke-CLI @('repair', $Name, '--rebind') -Fail
+        Assert-Result ((Invoke-CLI @('check', '-j', $Name) -Fail) -ceq '') 'Foreign task produced a check report'
         $listed = @(Invoke-CLI @('list', '--json') | ConvertFrom-Json | Where-Object name -eq $Name)
         Assert-Result ($listed.Count -eq 0 -and (Get-Task $Name).Xml -ceq $before) 'Foreign task listed or modified'
     } finally {
@@ -723,6 +727,96 @@ function Test-T17([string] $Name) {
     Remove-Demo $Name
 }
 
+function Test-T18([string] $Name) {
+    New-Demo $Name -Extra @('private-arg-18')
+    $null = Invoke-CLI @('set', $Name, 'env', 'BACKRUN_T18=private-value-18')
+    $before = (Get-Task $Name).Xml
+    $json = Invoke-CLI @('check', '-j', $Name)
+    $text = Invoke-CLI @('check', $Name)
+    Assert-Result ($json -ceq (Invoke-CLI @('check', $Name, '--json'))) 'Check JSON options differ'
+    Assert-Result ($text.Contains($helper) -and ($json + $text) -notmatch 'private-arg-18|private-value-18') 'Incomplete check or exposed secrets'
+    $report = ConvertFrom-Json -InputObject $json
+    $keys = @($report.checks.key | Sort-Object)
+    Assert-Result ($report.name -ceq $Name -and $report.errors -eq 0 -and $report.warnings -eq 0 -and
+        ($keys -join ',') -ceq 'definition,executable,stderr,stdin,stdout,supervisor,working-directory' -and
+        @($report.checks | Where-Object level -cne 'ok').Count -eq 0) 'Unexpected checks for a healthy task'
+    $sourceExe = (Resolve-Path -LiteralPath $Exe).ProviderPath
+    $report = Invoke-CLI @('check', $Name, '-j') -Program $sourceExe | ConvertFrom-Json
+    $supervisor = $report.checks | Where-Object key -eq 'supervisor'
+    Assert-Result ($report.errors -eq 0 -and $report.warnings -eq 1 -and $supervisor.level -ceq 'warning' -and
+        $supervisor.path -eq $runner -and (Get-Task $Name).Xml -ceq $before) 'Different supervisor was not reported or check changed the task'
+
+    $outFile = Join-Path $scratch 'T18.log'
+    $null = Invoke-CLI @('set', $Name, 'stdout', $outFile)
+    $null = Invoke-CLI @('check', $Name)
+    Assert-Result (!(Test-Path -LiteralPath $outFile) -and @(Get-Observations $Name).Count -eq 0) 'Check started the task or created a log'
+    Remove-Demo $Name
+
+    $missing = Join-Path $scratch 'missing-18'
+    $pending.Add($Name)
+    $null = Invoke-CLI @('add', $Name, 'absent-18.exe', '-o', (Join-Path $missing 'out.log'), '-i', 'absent-18.in')
+    $before = (Confirm-TestTask $Name).Xml
+    $report = Invoke-CLI @('check', '-j', $Name) -CheckError | ConvertFrom-Json
+    $failed = @($report.checks | Where-Object level -eq 'error' | Select-Object -ExpandProperty key | Sort-Object)
+    Assert-Result ($report.errors -eq 3 -and $report.checks.Count -eq 7 -and
+        ($failed -join ',') -ceq 'executable,stdin,stdout') 'Check did not report all missing paths'
+    $null = Invoke-CLI @('check', $Name) -CheckError
+    $file = Join-Path $scratch 'T18.xml'
+    $null = Invoke-CLI @('export', $Name, $file)
+    $preview = Invoke-CLI @('import', $file, '--dry-run', '--replace')
+    Assert-Result ($preview.Contains('3 个错误') -and $preview.Contains('absent-18.exe')) 'Import preview lost advisory runtime checks'
+    Assert-Result (!(Test-Path -LiteralPath $missing) -and (Get-Task $Name).Xml -ceq $before) 'Failed checks changed the task or created a directory'
+    Remove-Demo $Name
+    Assert-Result ((Invoke-CLI @('check', $Name, '--json') -Fail) -ceq '') 'Missing task produced a check report'
+}
+
+function Test-T19([string] $Name) {
+    # Keep both copies independent of the earlier global repair and XML fixtures.
+    Copy-Item -LiteralPath $runner -Destination $repairCopy
+    $peer = "$Name peer"
+    New-Demo $peer
+    $other = (Get-Task $peer).Xml
+    New-Demo $Name -Hold '45s' -Extra @('a b', '中文')
+    $null = Invoke-CLI @('set', $Name, 'description', '保留说明')
+    $null = Invoke-CLI @('set', $Name, 'env', 'BACKRUN_T19=keep')
+    $settings = Invoke-CLI @('export', $Name, '-')
+    $before = (Get-Task $Name).Xml
+    $null = Invoke-CLI @('repair', $Name) -Program $repairCopy
+    $preview = Invoke-CLI @('repair', '-d', $Name, '--rebind') -Program $repairCopy
+    Assert-Result ($preview.Contains($runner) -and $preview.Contains($repairCopy) -and
+        (Get-Task $Name).Xml -ceq $before) 'Repair changed a valid supervisor or rebind preview failed'
+
+    $null = Invoke-CLI @('start', $Name)
+    $child = Wait-Observation $Name 1 child
+    $before = (Get-Task $Name).Xml
+    $null = Invoke-CLI @('repair', $Name, '-b') -Program $repairCopy -Fail
+    $null = Invoke-CLI @('repair', '-d', $Name, '--rebind') -Program $repairCopy -Fail
+    Assert-Result ((Get-Task $Name).Xml -ceq $before -and (Test-Alive $child.PID)) 'Rebind changed or stopped a running task'
+    $null = Invoke-CLI @('stop', $Name)
+    $null = Invoke-CLI @('repair', '--rebind', $Name.ToLowerInvariant()) -Program $repairCopy
+    Assert-Result ((Confirm-TestTask $Name).Definition.Actions.Item(1).Path -eq $repairCopy -and
+        (Invoke-CLI @('export', $Name, '-')) -ceq $settings -and (Get-Task $peer).Xml -ceq $other) 'Rebind changed settings or another task'
+    $null = Invoke-CLI @('start', $Name)
+    $null = Wait-Observation $Name 2 child
+    $null = Invoke-CLI @('stop', $Name)
+
+    # Break both paths deliberately. A named repair may only change its target.
+    $null = Invoke-CLI @('repair', $peer, '-b') -Program $repairCopy
+    $other = (Confirm-TestTask $peer).Xml
+    $before = (Get-Task $Name).Xml
+    Rename-Item -LiteralPath $repairCopy -NewName 'T19 已移动.exe'
+    $preview = Invoke-CLI @('repair', $Name, '--dry-run')
+    Assert-Result ($preview.Contains($runner) -and $preview.Contains($repairCopy) -and
+        (Get-Task $Name).Xml -ceq $before) 'Named repair preview wrote the task or omitted paths'
+    $null = Invoke-CLI @('repair', $Name)
+    $repaired = Confirm-TestTask $Name
+    Assert-Result ($repaired.Definition.Actions.Item(1).Path -eq $runner -and
+        (Invoke-CLI @('export', $Name, '-')) -ceq $settings -and (Get-Task $peer).Xml -ceq $other) 'Named repair changed settings or another task'
+    Remove-Demo $peer
+    Remove-Demo $Name
+    $null = Invoke-CLI @('repair', $Name) -Fail
+}
+
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $sid = $identity.User.Value
 $principal = [Security.Principal.WindowsPrincipal]::new($identity)
@@ -735,6 +829,7 @@ $scratch = Join-Path ([IO.Path]::GetTempPath()) $prefix
 $original = Join-Path $scratch '监管 程序.exe'
 $runner = $original
 $moved = Join-Path $scratch '已移动.exe'
+$repairCopy = Join-Path $scratch 'T19 监管副本.exe'
 $helper = Join-Path $scratch 'target\demo.exe'
 $pending = [Collections.Generic.List[string]]::new()
 $null = New-Item -ItemType Directory -Path $scratch

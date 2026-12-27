@@ -20,8 +20,9 @@ func (o option) withDescription(text string) option {
 }
 
 var (
-	helpOption = option{"-h", "--help", "", "显示帮助并退出"}
-	jsonOption = option{"-j", "--json", "", "以 JSON 数组输出任务"}
+	helpOption    = option{"-h", "--help", "", "显示帮助并退出"}
+	versionOption = option{"-v", "--version", "", "显示版本和构建信息并退出"}
+	jsonOption    = option{"-j", "--json", "", "以 JSON 数组输出任务"}
 )
 
 const settings = `配置项
@@ -159,6 +160,7 @@ reset <name> env 撤销此任务的全部环境变量规则。
 		name: "import", usage: "<file|-> [options]", summary: "从 Backrun XML 注册单个任务",
 		detail: `读取 UTF-8 文件或标准输入（-），上限 16 MiB。默认按 XML 中的名称新建，重名时报错。
 程序、工作目录和标准流的相对路径以 XML 所在目录为准，标准输入使用当前目录。
+预览时附带运行条件检查，跳过 UNC 路径。文件缺失不影响配置导入。
 只接受 BackrunTask 格式。导入会恢复登录自启设置，不会立即启动程序。
 替换时保留原监管程序路径，省略的配置恢复默认。请只导入可信的配置。`,
 		options: []option{
@@ -177,9 +179,28 @@ reset <name> env 撤销此任务的全部环境变量规则。
 		example: "remove 本地服务",
 	},
 	{
-		name: "repair", summary: "修复失效的监管程序路径",
-		detail:  "移动或改名后从新位置执行。只更新已失效的路径，仍可访问的其他副本会保留。",
-		example: "repair",
+		name: "check", usage: "<name> [-j | --json]", summary: "检查任务的运行条件",
+		detail: `检查已保存的定义、监管程序、目标程序、工作目录和标准流。不会启动任务或创建文件。
+尚未创建的输出文件只检查父目录。检测到其他监管程序副本时给出警告。
+只有警告时返回 0。发现错误时返回 1，检查报告仍写入标准输出。`,
+		options: []option{jsonOption.withDescription("输出含逐项检查结果及错误、警告数的 JSON 对象")},
+		example: "check 本地服务\n  backrun check 本地服务 -j",
+	},
+	{
+		name: "repair", usage: "[<name>] [options]", summary: "修复监管程序路径或重新绑定单个任务",
+		detail: `移动或改名后从新位置执行。省略名称时检查全部可管理任务。
+默认仅修复失效路径，保留仍可访问的其他副本。选项可以放在任务名之前或之后。
+--rebind 仅用于单个已停止的任务。不会停止、启动任务或更改应用配置。`,
+		options: []option{
+			{"-d", "--dry-run", "", "预览注册路径、当前 EXE 和计划操作，不写入任务"},
+			{"-b", "--rebind", "", "将指定任务的监管程序切换为当前 EXE"},
+		},
+		example: "repair --dry-run\n  backrun repair 本地服务\n  backrun repair 本地服务 -b -d\n  backrun repair 本地服务 --rebind",
+	},
+	{
+		name: "version", summary: "查看 Backrun 版本和构建信息",
+		detail:  "显示当前 EXE 的版本、Git 提交、构建平台和 Go 版本。也可用 -v 或 --version。",
+		example: "version",
 	},
 	{
 		name: "help", usage: "[<subcmd>]", summary: "查看全局帮助或子命令用法",
@@ -224,7 +245,7 @@ func HelpFor(command string) string {
 			}
 		}
 		b.WriteString("\n选项\n")
-		writeOptions(&b, []option{helpOption})
+		writeOptions(&b, []option{helpOption, versionOption})
 		b.WriteString("\n运行 backrun help <命令> 或 backrun <命令> -h 查看详细用法。\n")
 		return b.String()
 	}

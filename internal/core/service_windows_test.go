@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/amorphobia/backrun/internal/config"
@@ -36,18 +37,110 @@ func TestRepairOnlyMissing(t *testing.T) {
 		}
 		return fail
 	}
-	if _, err := repair(task, exe, self, update); err != nil || writes != 0 {
+	if _, err := repair(task, exe, self, false, update); err != nil || writes != 0 {
 		t.Fatal("changed a valid copy")
+	}
+	if msg, err := repair(task, exe, self, false, nil); err != nil || !strings.Contains(msg, "保留已有副本") {
+		t.Fatalf("valid copy preview: %q, %v", msg, err)
 	}
 	if err := os.Remove(old); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repair(task, exe, self, update); !errors.Is(err, fail) || writes != 1 {
+	if msg, err := repair(task, exe, self, false, nil); err != nil || !strings.Contains(msg, "修复") ||
+		!strings.Contains(msg, old) || !strings.Contains(msg, exe) {
+		t.Fatalf("missing path preview: %q, %v", msg, err)
+	}
+	if _, err := repair(task, exe, self, false, update); !errors.Is(err, fail) || writes != 1 {
 		t.Fatal("update error lost")
 	}
 	task.Command = exe
-	if _, err := repair(task, exe, self, update); err != nil || writes != 1 {
+	if _, err := repair(task, exe, self, false, update); err != nil || writes != 1 {
 		t.Fatal("not idempotent")
+	}
+	task.Command = "invalid\x00path"
+	if _, err := repair(task, exe, self, false, update); err == nil || writes != 1 {
+		t.Fatal("treated a failed path lookup as a missing file")
+	}
+}
+
+func TestRepairRebind(t *testing.T) {
+	dir := t.TempDir()
+	exe, old := filepath.Join(dir, "new.exe"), filepath.Join(dir, "old.exe")
+	for _, path := range []string{exe, old} {
+		if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	self, err := os.Stat(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := scheduler.Task{Name: "Demo", Command: old, HasLogon: true, Config: config.Config{
+		Description: "原说明", Autostart: true, Arguments: []string{"private-arg", ""},
+		Environment: []config.EnvVar{{Name: "MODE", Value: "private-value"}},
+	}}
+	var writes int
+	update := func(before, after scheduler.Task) error {
+		writes++
+		want := task
+		want.Command = exe
+		if !reflect.DeepEqual(before, task) || !reflect.DeepEqual(after, want) {
+			t.Fatal("rebind changed unrelated fields")
+		}
+		return nil
+	}
+	for _, state := range []string{"Ready", "Disabled"} {
+		task.State = state
+		msg, err := repair(task, exe, self, true, nil)
+		if err != nil || !strings.Contains(msg, old) || !strings.Contains(msg, exe) ||
+			!strings.Contains(msg, "重新绑定") || strings.Contains(msg, "private") {
+			t.Fatalf("rebind preview: %q, %v", msg, err)
+		}
+		if msg, err := repair(task, exe, self, true, update); err != nil || strings.Contains(msg, "private") {
+			t.Fatalf("rebind: %q, %v", msg, err)
+		}
+	}
+	task.Command = exe
+	if _, err := repair(task, exe, self, true, update); err != nil || writes != 2 {
+		t.Fatal("rebind failed to update stopped tasks exactly once")
+	}
+	for _, state := range []string{"Running", "Queued", "Unknown", ""} {
+		task.State = state
+		for _, path := range []string{exe, old} {
+			task.Command = path
+			if _, err := repair(task, exe, self, true, nil); err == nil {
+				t.Errorf("preview allowed %q", state)
+			}
+			if _, err := repair(task, exe, self, true, update); err == nil || writes != 2 {
+				t.Errorf("rebind allowed %q", state)
+			}
+		}
+	}
+	for _, dryRun := range []bool{true, false} {
+		if _, _, err := new(Service).Repair("", dryRun, true); err == nil {
+			t.Fatal("accepted global rebind")
+		}
+	}
+}
+
+func TestRepairRebindLink(t *testing.T) {
+	dir := t.TempDir()
+	exe, link := filepath.Join(dir, "current.exe"), filepath.Join(dir, "alias.exe")
+	if err := os.WriteFile(exe, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(exe, link); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	self, err := os.Stat(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := scheduler.Task{Name: "demo", State: "Ready", Command: link}
+	for _, rebind := range []bool{false, true} {
+		if _, change, err := repairAction(task, exe, self, rebind); err != nil || change != rebind {
+			t.Fatalf("same file with rebind=%t: change=%t, err=%v", rebind, change, err)
+		}
 	}
 }
 

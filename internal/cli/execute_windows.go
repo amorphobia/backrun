@@ -71,6 +71,9 @@ func get(out io.Writer, c config.Config, key string) error {
 }
 
 func Execute(r Request, in io.Reader, out, diag io.Writer) error {
+	if r.Command == "version" {
+		return printVersion(out)
+	}
 	// Finish reading the XML (possibly from another Backrun process)
 	// before opening the scheduler or taking the management lock.
 	if r.Command == "import" {
@@ -82,6 +85,12 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 	}
 	defer s.Close()
 	switch r.Command {
+	case "check":
+		t, err := s.Get(r.Name)
+		if err != nil {
+			return err
+		}
+		return check(out, t, r.JSON)
 	case "export":
 		t, err := s.Get(r.Name)
 		if err != nil {
@@ -89,7 +98,7 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 		}
 		return exportTask(r, t, out)
 	case "repair":
-		results, warnings, err := s.Repair()
+		results, warnings, err := s.Repair(r.Name, r.DryRun, r.Rebind)
 		if err != nil {
 			return err
 		}

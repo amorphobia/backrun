@@ -2,9 +2,16 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-27 0.8 版本、运行条件检查与监管程序切换
+
+- 本轮测试的 `dist\backrun.exe` 为 11,903,488 字节，SHA-256 为 `1858CBE061691EDA91F7C633C5DD7567669FAA5FBC69170A804C5021A6BCB2A3`。Go 1.27.5，windows/amd64。在 `1b3fbd9` 基础上构建，`version` 标出了未提交的修改。另用 `-buildvcs=false` 构建，Git 提交显示“未知”。
+- 全量 Go 测试和 `go vet ./...` 通过。[T02](scripts/Test-Terminal.ps1) 核对 18 个子命令的帮助、版本别名和 Windows 版本资源。普通账户下的 [T03–T10、T13–T19](integration/Test-Windows.ps1) 通过。`\Backrun` 下有其他任务，按保护规则跳过 T11 全局修复。本轮未执行 T12 桌面观察。
+- T18 检查正常任务、不同的监管副本和多处路径缺失。警告返回 0，错误返回 1，JSON 保留七项结果。检查没有创建日志或目录、启动程序、改变任务定义或输出启动参数和环境变量值。`import --dry-run` 也报告了相同的三处缺失，预览仍成功。
+- T19 从第二份 EXE 预览和重新绑定单个任务。运行中拒绝重绑且未中断子进程。停止后切换成功，导出的配置保持一致，实际启动并观察到目标子进程。随后移走副本使两个临时任务的路径同时失效，按名修复只改变指定任务。T03 确认非 Backrun 任务不能检查或重绑。临时任务和测试文件已清理。
+
 ## 2026-12-27 0.7 XML 导入导出
 
-- 当前 `dist\backrun.exe` 为 11,864,064 字节，SHA-256 为 `B44CD1AEBBC6F90929A22D3E9951BA3BAFCAE6175E747481A6925006AAD4CDF9`。使用 Go 1.27.5 和 `go generate .` 构建。全量 Go 测试、`go vet ./...`、[T02](scripts/Test-Terminal.ps1) 及普通账户的 [T03–T10、T13–T17](integration/Test-Windows.ps1) 通过。`\Backrun` 中存在其他任务，脚本跳过 T11 全局修复。未执行 T12 桌面观察。
+- 当时的 `dist\backrun.exe` 为 11,864,064 字节，SHA-256 为 `B44CD1AEBBC6F90929A22D3E9951BA3BAFCAE6175E747481A6925006AAD4CDF9`。使用 Go 1.27.5 和 `go generate .` 构建。全量 Go 测试、`go vet ./...`、[T02](scripts/Test-Terminal.ps1) 及普通账户的 [T03–T10、T13–T17](integration/Test-Windows.ps1) 通过。`\Backrun` 中存在其他任务，脚本跳过 T11 全局修复。未执行 T12 桌面观察。
 - T16 将任务导出到文件和标准输出，核对内容一致、默认拒绝覆盖和显式覆盖。删除临时任务后从文件恢复，说明、登录触发器和任务数据一致，导入未启动程序。实际启动后复核了空参数、引号、尾反斜杠和中文。预览不显示参数或变量值。重名、无效 XML、运行中替换均被拒绝，原任务未变。停止后从另一份 EXE 原位替换，保留原任务名称大小写及监管程序路径，省略的配置恢复默认值。
 - T17 在 PowerShell 7.7.0 下验证 `export <name> - | backrun import - -n <copy>`，复制前后的任务数据和中文说明一致。文件和标准输入分别按 XML 所在目录和当前工作目录解析相对路径，启动参数保持原样。另用 `import - --dry-run` 检查 [README 示例](README.md#手写-xml-和相对路径)。临时任务和文件已清理。
 - [配置测试](internal/config/export_test.go) 覆盖空值、多行、特殊字符、带 BOM 的 UTF-8 文件、格式版本、重复字段、非法指令及两种 XML 格式隔离。[导入测试](internal/core/import_windows_test.go) 和 [状态检查](internal/scheduler/store_windows_test.go) 另覆盖无任务目录、无权限、排队中、活动实例和未知状态等情况。

@@ -1,6 +1,6 @@
 package main
 
-//go:generate windres -F pe-x86-64 -O coff -i assets/backrun.rc -o backrun_windows_amd64.syso
+//go:generate go run ./assets/generate.go
 
 import (
 	"fmt"

@@ -111,7 +111,19 @@ func importTask(r Request, in io.Reader, out io.Writer) error {
 		action = "替换"
 	}
 	if r.DryRun {
-		return previewImport(out, task, action)
+		if err := previewImport(out, task, action); err != nil {
+			return err
+		}
+		// Files may be deployed after registration. Keep runtime findings
+		// advisory, distinct from definition errors and task conflicts.
+		report, err := inspectTask(task, true)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintln(out, "\n运行条件（仅供参考，不影响导入）"); err != nil {
+			return err
+		}
+		return report.writeText(out, true)
 	}
 	_, err = fmt.Fprintf(out, "已%s任务 %s\n", action, task.Name)
 	return err

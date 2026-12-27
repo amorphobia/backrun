@@ -8,9 +8,9 @@ import (
 	"github.com/amorphobia/backrun/internal/config"
 )
 
-// Options can surround the operands. A lone dash is a stream, while
-// "--" makes every subsequent argument literal, including dash-prefixed names.
-func (r *Request) parseTransfer(cmd *commandHelp, args []string) error {
+// Options can surround the operands. A lone dash is an operand (a stream for
+// XML transfers). After "--", even dash-prefixed names are literal.
+func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 	var operands []string
 	seen := make(map[string]bool)
 	for len(args) > 0 {
@@ -46,6 +46,10 @@ func (r *Request) parseTransfer(cmd *commandHelp, args []string) error {
 			r.Replace = true
 		case "--dry-run":
 			r.DryRun = true
+		case "--rebind":
+			r.Rebind = true
+		case jsonOption.long:
+			r.JSON = true
 		case "--name":
 			if !inline {
 				if len(args) == 0 || strings.HasPrefix(args[0], "-") {
@@ -59,7 +63,20 @@ func (r *Request) parseTransfer(cmd *commandHelp, args []string) error {
 			r.Name = value
 		}
 	}
-	if r.Command == "export" {
+	switch r.Command {
+	case "repair", "check":
+		if r.Command == "repair" && len(operands) == 0 {
+			if r.Rebind {
+				return errors.New("--rebind 必须指定一个已停止的任务")
+			}
+			return nil
+		}
+		if len(operands) != 1 {
+			return fmt.Errorf("%s 需要一个任务名", r.Command)
+		}
+		r.Name = operands[0]
+		return config.ValidateName(r.Name)
+	case "export":
 		if len(operands) != 2 {
 			return errors.New("请指定要导出的任务名和 XML 文件路径或 -")
 		}

@@ -1,2 +1,32 @@
 // CREATEPROCESS_MANIFEST_RESOURCE_ID, RT_MANIFEST
 1 24 "backrun.manifest"
+
+#define STRINGIFY_IMPL(x) #x
+#define STRINGIFY(x) STRINGIFY_IMPL(x)
+
+1 VERSIONINFO
+ FILEVERSION BACKRUN_NUMERIC_VERSION
+ PRODUCTVERSION BACKRUN_NUMERIC_VERSION
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "Backrun"
+            VALUE "FileVersion", STRINGIFY(BACKRUN_VERSION)
+            VALUE "InternalName", "backrun"
+            VALUE "OriginalFilename", "backrun.exe"
+            VALUE "ProductName", "Backrun"
+            VALUE "ProductVersion", STRINGIFY(BACKRUN_VERSION)
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

@@ -50,7 +50,7 @@ $bad = Invoke-Reference 'add'
 if ($bad.Code -ne 2 -or $bad.Out -or !$bad.Err.Contains('backrun add <name> <path> [options] [-- <parameters...>]')) {
     throw 'Expected incomplete add to print its usage on stderr with a nonzero exit and empty stdout.'
 }
-$commands = 'add', 'list', 'info', 'status', 'start', 'stop', 'restart', 'get', 'set', 'reset', 'export', 'import', 'remove', 'repair', 'help', 'run'
+$commands = 'add', 'list', 'info', 'status', 'start', 'stop', 'restart', 'get', 'set', 'reset', 'export', 'import', 'remove', 'check', 'repair', 'version', 'help', 'run'
 foreach ($command in $commands) {
     $specific = Get-ReferenceHelp $command
     if ($specific.Out -ceq $help.Out) { throw "Expected command-specific help for backrun $command." }
@@ -65,13 +65,27 @@ $incompleteInfo = Invoke-Reference 'info -j'
 if ($incompleteInfo.Code -ne 2 -or $incompleteInfo.Out -or !$incompleteInfo.Err.Contains('backrun info [-j | --json] <name>')) {
     throw 'Expected incomplete info -j to print usage on stderr and exit 2 without JSON output.'
 }
-foreach ($invalid in 'export demo', 'import --dry-run', 'import demo.xml -n') {
+foreach ($invalid in 'export demo', 'import --dry-run', 'import demo.xml -n', 'check -j', 'repair --rebind', 'version extra') {
     $result = Invoke-Reference $invalid
     $command = $invalid.Split(' ')[0]
-    if ($result.Code -ne 2 -or $result.Out -or !$result.Err.Contains("backrun $command ")) {
+    if ($result.Code -ne 2 -or $result.Out -or $result.Err -notmatch "(?m)^  backrun $command\b") {
         throw "Expected backrun $invalid to print usage on stderr and exit 2."
     }
 }
+$version = Invoke-Reference 'version'
+foreach ($alias in '-v', '--version') {
+    $result = Invoke-Reference $alias
+    if ($result.Code -ne 0 -or $result.Err -or $result.Out -cne $version.Out) {
+        throw "Expected backrun $alias to print the version on stdout and exit 0."
+    }
+}
+$resource = [Diagnostics.FileVersionInfo]::GetVersionInfo($Exe)
+if ($version.Code -ne 0 -or $version.Err -or $version.Out -notmatch '^Backrun (\d+\.\d+\.\d+)\r?\n' -or
+    $resource.FileVersion -cne $Matches[1] -or $resource.ProductVersion -cne $Matches[1] -or
+    $resource.FileVersionRaw.ToString() -cne "$($Matches[1]).0" -or $resource.ProductVersionRaw.ToString() -cne "$($Matches[1]).0") {
+    throw 'Expected CLI version and Windows version resources to match. Run go generate . before building.'
+}
+Write-Output "Verified version and Windows file resources: $($resource.FileVersion)"
 Write-Output "Verified help, -h and --help globally and for $($commands.Count) commands."
 Write-Output "Reference (strict UTF-8): help=$($help.Code), add=$($bad.Code). A 77 below means a stale exit code."
 

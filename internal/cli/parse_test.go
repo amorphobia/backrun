@@ -25,7 +25,17 @@ func TestParseCommands(t *testing.T) {
 		{[]string{"--help"}, Request{Help: true}},
 		{[]string{"-h"}, Request{Help: true}},
 		{[]string{"help"}, Request{Help: true}},
+		{[]string{"version"}, Request{Command: "version"}},
+		{[]string{"--version"}, Request{Command: "version"}},
+		{[]string{"-v"}, Request{Command: "version"}},
+		{[]string{"check", name}, Request{Command: "check", Name: name}},
+		{[]string{"check", name, "--json"}, Request{Command: "check", Name: name, JSON: true}},
+		{[]string{"check", "-j", "--", "--help"}, Request{Command: "check", Name: "--help", JSON: true}},
 		{[]string{"repair"}, Request{Command: "repair"}},
+		{[]string{"repair", "-d"}, Request{Command: "repair", DryRun: true}},
+		{[]string{"repair", name}, Request{Command: "repair", Name: name}},
+		{[]string{"repair", "--dry-run", name, "-b"}, Request{Command: "repair", Name: name, DryRun: true, Rebind: true}},
+		{[]string{"repair", "--rebind", "--", "-d"}, Request{Command: "repair", Name: "-d", Rebind: true}},
 		{[]string{"list"}, Request{Command: "list"}},
 		{[]string{"list", "--json"}, Request{Command: "list", JSON: true}},
 		{[]string{"list", "-j"}, Request{Command: "list", JSON: true}},
@@ -70,7 +80,7 @@ func TestParseAdd(t *testing.T) {
 
 func TestHelpForAllCommands(t *testing.T) {
 	root := HelpFor("")
-	for _, name := range []string{"add", "list", "info", "status", "start", "stop", "restart", "get", "set", "reset", "export", "import", "remove", "repair", "help", "run"} {
+	for _, name := range []string{"add", "list", "info", "status", "start", "stop", "restart", "get", "set", "reset", "export", "import", "remove", "check", "repair", "version", "help", "run"} {
 		t.Run(name, func(t *testing.T) {
 			for _, args := range [][]string{{name, "-h"}, {name, "--help"}, {"help", name}} {
 				r, err := Parse(args)
@@ -114,7 +124,7 @@ func TestOptionAliases(t *testing.T) {
 			}
 			seen[opt.long], seen[opt.short] = true, true
 			var tail []string
-			if c.name == "info" && opt.long == jsonOption.long {
+			if (c.name == "info" || c.name == "check" || c.name == "repair") && opt != helpOption {
 				tail = []string{"demo"}
 			}
 			if c.name == "export" && opt != helpOption {
@@ -178,7 +188,13 @@ func TestOptionLikeOperands(t *testing.T) {
 
 func TestParseInvalid(t *testing.T) {
 	for _, args := range [][]string{
-		{"unknown"}, {"--help", "x"}, {"repair", "x"}, {"list", "--all"}, {"list", "--json", "x"},
+		{"unknown"}, {"--help", "x"}, {"list", "--all"}, {"list", "--json", "x"},
+		{"-v", "x"}, {"--version", "x"}, {"version", "x"}, {"version", "-j"},
+		{"check"}, {"check", "-j"}, {"check", ""}, {"check", "x", "y"}, {"check", "../x"},
+		{"check", "-j", "x", "--json"}, {"check", "x", "--dry-run"}, {"check", "x", "-j=false"},
+		{"repair", ""}, {"repair", "x", "y"}, {"repair", "-b"}, {"repair", "--rebind", "-d"},
+		{"repair", "x", "-d", "--dry-run"}, {"repair", "-b", "x", "--rebind"}, {"repair", "../x"},
+		{"repair", "x", "--rebind=true"}, {"repair", "-j"},
 		{"info"}, {"info", "-j"}, {"info", "--json", ""}, {"info", "../x"}, {"info", "x", "y"},
 		{"info", "-x", "demo"}, {"info", "demo", "-j"}, {"status", "-j", "demo"},
 		{"add"}, {"add", "x"}, {"add", "x", "--", "cmd"}, {"add", "x", "app.exe", "arg"},

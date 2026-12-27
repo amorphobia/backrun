@@ -10,10 +10,12 @@
 
 ```powershell
 .\backrun.exe help
+.\backrun.exe version
 .\backrun.exe help add
 .\backrun.exe add "本地服务" "D:\Tools\worker.exe" --autostart --restart on-failure --stderr "D:\Logs\worker.err" -- --config "D:\Config A\worker.toml"
 .\backrun.exe get "本地服务"
 .\backrun.exe get "本地服务" restart
+.\backrun.exe check "本地服务"
 .\backrun.exe start "本地服务"
 .\backrun.exe status "本地服务"
 .\backrun.exe info "本地服务"
@@ -33,6 +35,7 @@
 | 命令 | 作用 |
 |---|---|
 | `help [<subcmd>]` | 查看全局帮助或指定子命令的用法。 |
+| `version` | 显示当前 EXE 的版本、Git 提交、构建平台和 Go 版本。可直接用 `-v` 或 `--version`，无需连接调度器。 |
 | `add <name> <path> [options] [-- <parameters...>]` | 在注册时设置初始配置，不立即启动。名称忽略大小写，支持中文和内部空格，重名会失败。 |
 | `list` | 列出可管理任务。`-j` 或 `--json` 输出 JSON 数组，警告单独写入 stderr。 |
 | `info [-j \| --json] <name>` | 查看单个任务的完整配置、启动参数、调度器状态、上次运行结果和注册路径。 |
@@ -46,7 +49,8 @@
 | `export <name> <file\|-> [options]` | 将单个任务的已保存配置导出为 Backrun XML。`-` 表示标准输出。 |
 | `import <file\|-> [options]` | 导入单个任务，支持改名、预览和替换。`-` 表示标准输入。 |
 | `remove <name>` | 删除已停止任务的定义，保留程序、目录和用户文件。 |
-| `repair` | 逐项检查并修复已失效的监管 EXE 路径。 |
+| `check <name> [-j \| --json]` | 只读检查任务定义、监管程序、目标程序、工作目录和三个标准流。 |
+| `repair [<name>] [options]` | 修复失效的监管程序路径，支持预览和单个任务的显式重新绑定。 |
 
 名称不能包含路径分隔符、控制字符、首尾空白、末尾句点或 Windows 保留文件名。可用长度也受调度器路径限制。如果任务名以 `-` 开头，请在名称前加 `--`，例如 `backrun status -- -worker`。
 
@@ -178,7 +182,9 @@ backrun import .\demo.xml --replace --dry-run
 backrun import .\demo.xml --replace
 ```
 
-`-d` 或 `--dry-run` 使用相同的配置和冲突检查，显示目标任务、解析后的路径、登录自启和重启策略等信息，不写入调度器。预览只显示启动参数数量和环境变量名称、操作。路径校验不要求文件已存在，也不会试运行程序。`--name` 可与 `--replace` 和 `--dry-run` 组合，指定要检查或替换的目标。
+`-d` 或 `--dry-run` 使用相同的配置和冲突检查，显示目标任务、解析后的路径、登录自启和重启策略等信息，不写入调度器。预览只显示启动参数数量和环境变量名称、操作。`--name` 可与 `--replace` 和 `--dry-run` 组合，指定要检查或替换的目标。
+
+预览还会列出[运行条件检查](#检查运行条件)发现的问题，跳过 XML 中的 UNC 网络路径和设备路径。为方便先迁移配置、再部署文件，这部分结果仅供参考。缺少目标 EXE 等运行条件不会导致导入失败。注册后可用 `check` 单独检查并读取退出码。
 
 ### 手写 XML 和相对路径
 
@@ -217,9 +223,54 @@ backrun import .\demo.xml --replace
 - 文件和标准输入均使用 UTF-8，可带 BOM，单次导入上限 16 MiB。只接受上述 Backrun 格式。Windows 任务计划程序的原生 XML、未知版本、未知字段和重复的单值字段会被拒绝。
 - 选项可放在文件路径之前或之后。任务名或文件名以 `-` 开头时，用 `--` 结束选项解析，例如 `backrun export -- -worker .\worker.xml`。导入时可用 `--name=-worker`。
 
+## 检查运行条件
+
+```powershell
+backrun check demo
+$report = backrun check demo --json | ConvertFrom-Json
+$report.checks | Where-Object level -ne 'ok'
+```
+
+`check` 检查已保存的任务定义，不启动程序，不写入文件或修改任务，也不显示启动参数和环境变量值。它反映当前账户在检查时的访问情况，无法保证目标程序成功启动或持续运行。
+
+| 检查项 | 检查内容 |
+|---|---|
+| 任务定义 | 核对归属和配置。任务被禁用或调度器状态未知时给出警告。 |
+| 监管程序 | 检查已注册的路径。指向另一份有效 EXE 时给出警告，便于确认是否要切换副本。 |
+| 目标程序和工作目录 | 检查程序是否为普通文件，工作目录是否存在且为目录。 |
+| 标准输入、输出和错误 | 默认 `NUL` 视为正常。对已有普通文件检查读取或追加权限及共享冲突。输出文件尚未创建时仅确认父目录存在，不试写。特殊设备和命名管道会跳过并给出警告。 |
+
+`-j` 和 `--json` 可放在任务名前后。JSON 包含 `name`、`checks`、`errors` 和 `warnings`，每项检查包含 `key`、`level`（`ok`、`warning` 或 `error`）、`path` 和 `message`。无错误时返回 0，只有警告也返回 0。有错误时返回 1，完整报告仍输出到 stdout。任务不存在、无法确认归属或定义不可读取时，只向 stderr 报错。
+
 ## 移动与排错
 
-建议先停止任务，再移动或改名程序，从新位置运行 `.\backrun.exe repair`。只更新旧路径已失效的任务。仍可访问的另一份副本会保留并报告。无法确认归属、配置损坏或版本未知的任务会保留并给出诊断。
+### 修复失效路径
+
+建议先停止任务，再移动或改名程序。从新位置运行以下命令。省略任务名会检查全部可管理任务，指定名称只处理该任务。`-d` 或 `--dry-run` 列出原注册路径、当前 EXE 和计划操作，不写入任务。
+
+```powershell
+.\backrun.exe repair --dry-run
+.\backrun.exe repair demo
+```
+
+普通修复只更新已失效的监管程序路径。仍可访问的另一份副本会保留并报告。无法确认归属、配置损坏、配置版本未知或无法判断原文件是否存在时，保留任务并给出诊断。
+
+### 切换到另一份 Backrun
+
+旧版 EXE 仍在时，从准备长期使用的新目录执行 `version` 查看当前副本，再用 `info` 查看原任务的监管程序路径。需要切换时先停止该任务，然后预览并重新绑定。
+
+```powershell
+.\backrun.exe version
+.\backrun.exe info demo
+.\backrun.exe stop demo
+.\backrun.exe repair demo --rebind --dry-run
+.\backrun.exe repair demo -b
+.\backrun.exe check demo
+```
+
+`-b` 或 `--rebind` 只允许指定一个已停止、归属明确的任务。它只更新监管程序路径，保留应用配置、参数、环境变量及登录自启。运行中、排队中和状态未知的任务会拒绝重绑。命令不会自动启停任务，如需启动请执行 `.\backrun.exe start demo`。
+
+### 退出码和事件日志
 
 管理命令成功返回 0，语法或参数错误返回 2，操作失败返回 1。错误写 stderr。监管器正常结束时返回首进程的退出码。配置、进程、Job 和重定向错误分别返回 `0xE0000065` 到 `0xE0000068`，启动错误不会无限重试。
 
@@ -235,10 +286,12 @@ go mod verify
 go generate .
 go test -count=1 ./...
 go vet ./...
-go build -trimpath -buildvcs=false -ldflags="-s -w" -o dist/backrun.exe .
+go build -trimpath -ldflags="-s -w" -o dist/backrun.exe .
 ```
 
-构建前请运行 `go generate .`。它调用 `windres`，根据 [应用清单](assets/backrun.manifest) 和 [资源定义](assets/backrun.rc) 生成 `backrun_windows_amd64.syso`。Git 会忽略这个文件。`go build` 会自动链接已有的资源文件，但不会运行生成命令。运行时无需单独的 manifest 文件。
+构建前请运行 `go generate .`。[资源生成程序](assets/generate.go) 调用 `windres`，根据 [应用清单](assets/backrun.manifest)、[资源定义](assets/backrun.rc) 和 [版本号](internal/version/version.go) 生成 `backrun_windows_amd64.syso`。Git 会忽略这个文件。`go build` 会自动链接已有的资源文件，但不会运行生成命令。运行时无需单独的 manifest 文件。
+
+`version` 与 Windows 文件属性共用版本号。默认构建时 Go 会在可用时记录 Git 提交和工作区修改状态。使用源码压缩包或显式指定 `-buildvcs=false` 时，缺少提交记录会显示“未知”。运行时无需安装 Git。
 
 如需对照旧系统的窗口行为，可在构建命令中将链接选项改为 `-ldflags="-H=windowsgui -s -w"`，另存为 `dist/backrun-gui.exe`。这种构建在交互式 PowerShell 直调时可能提前返回，需要 `| Out-Host` 等待。
 
@@ -250,6 +303,6 @@ go build -trimpath -buildvcs=false -ldflags="-s -w" -o dist/backrun.exe .
 .\integration\Test-Windows.ps1 -Exe .\dist\backrun.exe -Cases T12 -DesktopSeconds 60
 ```
 
-第二条命令覆盖 T03–T11 和 T13–T17，会在 `\Backrun` 下创建唯一命名的临时任务，运行自建演示进程，检查归属后清理。若有其他任务，T11 会跳过全局修复。T13–T15 分别验证注册选项与参数透传、任务详情、环境变量管理。T16 验证 XML 往返、预览和替换保护。T17 核对文件与标准输入的相对路径，并使用 PowerShell 管道复制任务。测试可能产生 Windows 应用程序事件。
+第二条命令覆盖 T03–T11 和 T13–T19，会在 `\Backrun` 下创建唯一命名的临时任务，运行自建演示进程，检查归属后清理。若有其他任务，T11 会跳过全局修复。T13–T15 分别验证注册选项与参数透传、任务详情、环境变量管理。T16–T17 验证 XML 往返、预览、替换保护、相对路径和管道复制。T18 核对运行条件报告和只读行为。T19 使用独立 EXE 副本验证按名修复和重新绑定。测试可能产生 Windows 应用程序事件。
 
 第三条命令单独运行桌面观察场景，期间可无参数打开和关闭占位窗口。真实注销登录及任务计划程序界面编辑需单独验证。

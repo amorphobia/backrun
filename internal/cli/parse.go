@@ -10,12 +10,12 @@ import (
 )
 
 type Request struct {
-	Command, Name, Key, Value string
-	Help, JSON                bool
-	File                      string
-	Force, Replace, DryRun    bool
-	Config                    config.Config
-	Env                       config.EnvVar
+	Command, Name, Key, Value      string
+	Help, JSON                     bool
+	File                           string
+	Force, Replace, DryRun, Rebind bool
+	Config                         config.Config
+	Env                            config.EnvVar
 }
 
 // Most commands accept only leading options. In particular,
@@ -57,6 +57,12 @@ func Parse(args []string) (Request, error) {
 		r.Help = true
 		return r, nil
 	}
+	if versionOption.matches(args[0]) {
+		if len(args) != 1 {
+			return r, errors.New("全局版本选项不接受额外参数")
+		}
+		return Request{Command: "version"}, nil
+	}
 	r.Command = args[0]
 	cmd := findCommand(r.Command)
 	if cmd == nil {
@@ -66,8 +72,8 @@ func Parse(args []string) (Request, error) {
 	case "add":
 		err := r.parseAdd(cmd, args[1:])
 		return r, err
-	case "import", "export":
-		err := r.parseTransfer(cmd, args[1:])
+	case "import", "export", "repair", "check":
+		err := r.parseMixed(cmd, args[1:])
 		return r, err
 	}
 	tail, err := r.leadingOptions(cmd, args[1:])
@@ -90,7 +96,7 @@ func Parse(args []string) (Request, error) {
 			return r, fmt.Errorf("未知命令 %q", tail[0])
 		}
 		return Request{Command: tail[0], Help: true}, nil
-	case "list", "repair":
+	case "list", "version":
 		if len(tail) != 0 {
 			return r, usage
 		}
