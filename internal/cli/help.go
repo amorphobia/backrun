@@ -145,6 +145,33 @@ reset <name> env 撤销此任务的全部环境变量规则。
 		example: "reset 本地服务 stderr\n  backrun reset 本地服务 env HTTP_PROXY",
 	},
 	{
+		name: "export", usage: "<name> <file|-> [options]", summary: "导出单个任务的 Backrun XML",
+		detail: `将已保存的配置写入 UTF-8 文件。使用 - 时只向标准输出写入 XML。
+导出包含完整启动参数和环境变量明文，请妥善保管。不会导出账户或运行历史。
+任务名或文件名以 - 开头时，将选项放在前面，用 -- 结束选项解析。`,
+		options: []option{
+			{"-f", "--force", "", "允许覆盖已有的导出文件"},
+		},
+		example: `export 本地服务 .\demo.xml
+  backrun export 本地服务 - | backrun import - --name 副本`,
+	},
+	{
+		name: "import", usage: "<file|-> [options]", summary: "从 Backrun XML 注册单个任务",
+		detail: `读取 UTF-8 文件或标准输入（-），上限 16 MiB。默认按 XML 中的名称新建，重名时报错。
+程序、工作目录和标准流的相对路径以 XML 所在目录为准，标准输入使用当前目录。
+只接受 BackrunTask 格式。导入会恢复登录自启设置，不会立即启动程序。
+替换时保留原监管程序路径，省略的配置恢复默认。请只导入可信的配置。`,
+		options: []option{
+			{"-n", "--name", "<name>", "指定目标任务名，覆盖文件中的名称"},
+			{"-r", "--replace", "", "完整替换已存在且已停止的 Backrun 任务配置"},
+			{"-d", "--dry-run", "", "检查配置和任务冲突，预览结果，不写入任务"},
+		},
+		example: `import .\demo.xml --dry-run
+  backrun import .\demo.xml
+  backrun import .\demo.xml -n 副本
+  backrun import .\demo.xml --replace`,
+	},
+	{
 		name: "remove", usage: "<name>", summary: "删除已停止任务的定义",
 		detail:  "运行中的任务请先执行 backrun stop <name>。目标程序、工作目录和用户文件会保留。",
 		example: "remove 本地服务",

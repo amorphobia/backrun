@@ -41,7 +41,7 @@ func entry(args []string) int {
 		}
 		return 0
 	}
-	if err := cli.Execute(r, os.Stdout, os.Stderr); err != nil {
+	if err := cli.Execute(r, os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "Backrun:", err)
 		return 1
 	}

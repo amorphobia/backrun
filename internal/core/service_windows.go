@@ -21,10 +21,14 @@ type Service struct {
 // Serialize read/modify/write operations across CLI processes, including the
 // complete stop-wait-start sequence. Read-only commands need no management lock.
 func Open(command, name string) (*Service, error) {
+	return open(command, name, command == "add")
+}
+
+func open(command, name string, createFolder bool) (*Service, error) {
 	s := new(Service)
 	var err error
 	switch command {
-	case "list", "get", "status", "info":
+	case "list", "get", "status", "info", "export":
 	default:
 		s.unlock, err = acquire("manage", 20000)
 		if err != nil {
@@ -40,7 +44,7 @@ func Open(command, name string) (*Service, error) {
 			return nil, err
 		}
 	}
-	s.Store, err = scheduler.Open(command == "add")
+	s.Store, err = scheduler.Open(createFolder)
 	if err != nil {
 		s.Close()
 		return nil, err
@@ -62,12 +66,20 @@ func (s *Service) Close() {
 
 func retryLock(name string) string { return "retry:" + strings.ToUpper(name) }
 
-func (s *Service) Add(name string, c config.Config) error {
+func newTask(name string, c config.Config) (scheduler.Task, error) {
 	exe, err := os.Executable()
+	if err != nil {
+		return scheduler.Task{}, err
+	}
+	return scheduler.Task{Name: name, Command: exe, Config: c, HasLogon: c.Autostart}, nil
+}
+
+func (s *Service) Add(name string, c config.Config) error {
+	task, err := newTask(name, c)
 	if err != nil {
 		return err
 	}
-	return s.Create(scheduler.Task{Name: name, Command: exe, Config: c})
+	return s.Create(task)
 }
 
 func (s *Service) Configure(name, key string, value *string) error {

@@ -43,6 +43,8 @@
 | `get <name> [<key> [<variable>]]` | 省略键时列出所有非默认配置。普通键输出保存的值或默认值。`env` 可按变量名查询。 |
 | `set <name> <key> <value>` | 只更改指定项。 |
 | `reset <name> <key> [<variable>]` | 恢复默认行为。`env` 可撤销单个变量或全部变量的规则。 |
+| `export <name> <file\|-> [options]` | 将单个任务的已保存配置导出为 Backrun XML。`-` 表示标准输出。 |
+| `import <file\|-> [options]` | 导入单个任务，支持改名、预览和替换。`-` 表示标准输入。 |
 | `remove <name>` | 删除已停止任务的定义，保留程序、目录和用户文件。 |
 | `repair` | 逐项检查并修复已失效的监管 EXE 路径。 |
 
@@ -133,9 +135,87 @@ backrun get demo env PATH          # 输出保存的模板，保留 %PATH%
 backrun reset demo env             # 撤销此任务的所有环境变量规则
 ```
 
-`get demo` 和 `get demo env` 每条规则输出三列，依次为 `env`、变量名和操作（`set`、`expand`、`unset`），以制表符分隔。只有 `get demo env NAME` 输出保存的原值。空值输出空行并返回 0。变量被屏蔽或没有规则时返回 1，原因写入 stderr。查询不会读取当前终端或正在运行的进程环境。
+`get demo` 和 `get demo env` 每条规则输出三列，依次为 `env`、变量名和操作（`set`、`expand`、`unset`），以制表符分隔。按名查询 `get demo env NAME` 输出保存的原值。空值输出空行并返回 0。变量被屏蔽或没有规则时返回 1，原因写入 stderr。查询不会读取当前终端或正在运行的进程环境。
 
 **环境变量规则以明文保存在计划任务 XML 中，命令也可能留在终端历史中。请勿用它们保存凭据。** 使用环境规则前，请确保任务注册的监管程序也已升级到支持这些规则的版本。
+
+## XML 导入导出
+
+`export` 保存单个任务的名称、说明、登录自启和全部进程配置。**XML 含有完整启动参数和环境变量明文。请妥善保管，只导入可信的文件。** 导出的内容不含继承的环境、Windows 账户、监管器路径、运行状态或历史，也不打包 EXE 和日志等用户文件。
+
+### 备份、恢复和复制
+
+在原机器上导出任务。已有同名文件时默认报错，需要覆盖时加 `-f` 或 `--force`。
+
+```powershell
+backrun export demo .\demo.xml
+```
+
+将 XML 和应用文件复制到目标机器，检查并调整路径。从打算长期使用的 Backrun 位置运行导入命令。先预览，再注册。
+
+```powershell
+backrun import .\demo.xml --dry-run
+backrun import .\demo.xml
+```
+
+新任务使用当前用户和执行导入的 `backrun.exe`。导入成功后不会立即启动程序。若恢复了登录自启，下次登录时会启动任务。
+
+同一台机器上可以用 `-n` 或 `--name` 指定新名称。以下两种方式任选一种。第二条命令在 PowerShell 7 中直接传递 UTF-8 XML。
+
+```powershell
+backrun import .\demo.xml --name demo2
+backrun export demo - | backrun import - -n demo2
+```
+
+`export demo -` 的标准输出只含 XML。`import -` 从标准输入读取到流结束。诊断写入 stderr。旧版 Shell 可能改变管道或重定向文本的编码，跨环境备份建议直接指定文件路径。
+
+### 替换已有任务
+
+默认导入遇到重名会失败。编辑导出文件后，可以对已停止的任务使用 `-r` 或 `--replace`。它会**完整替换**配置，省略的项恢复默认值。任务名的原始大小写、已注册的监管程序路径及无关调度器属性保留。不存在、运行中、排队中、状态未知或无法确认归属的任务均不能替换。Backrun 不会自动停止或重启任务。
+
+```powershell
+backrun import .\demo.xml --replace --dry-run
+backrun import .\demo.xml --replace
+```
+
+`-d` 或 `--dry-run` 使用相同的配置和冲突检查，显示目标任务、解析后的路径、登录自启和重启策略等信息，不写入调度器。预览只显示启动参数数量和环境变量名称、操作。路径校验不要求文件已存在，也不会试运行程序。`--name` 可与 `--replace` 和 `--dry-run` 组合，指定要检查或替换的目标。
+
+### 手写 XML 和相对路径
+
+导出使用绝对路径。手写文件时，可以将下例保存为应用目录内的 `demo.xml`。文件输入以 XML 所在目录为基准，标准输入以导入命令的当前工作目录为基准。这一规则适用于程序、工作目录和三个标准流。启动参数和环境变量值保持原样，不做路径转换。请先为输出文件准备好父目录。
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<BackrunTask xmlns="urn:backrun:export" version="1">
+  <Name>demo</Name>
+  <Description>本地服务</Description>
+  <Autostart>false</Autostart>
+  <Process>
+    <Executable>.\worker.exe</Executable>
+    <Arguments>
+      <Arg>--config</Arg>
+      <Arg>.\config.toml</Arg>
+    </Arguments>
+    <WorkingDirectory>.</WorkingDirectory>
+    <Stdout>.\logs\worker.log</Stdout>
+    <Stderr>.\logs\worker.err</Stderr>
+  </Process>
+  <Restart>
+    <Policy>on-failure</Policy>
+    <Delay>5s</Delay>
+  </Restart>
+  <Environment>
+    <Variable name="MODE">prod</Variable>
+    <Variable name="PATH" expand="true">D:\Tools\bin;%PATH%</Variable>
+    <Unset name="HTTP_PROXY"/>
+  </Environment>
+</BackrunTask>
+```
+
+- 必须保留根元素、命名空间、版本、`Name` 和 `Process/Executable`。可选字段及默认值见[配置与生命周期](#配置与生命周期)。布尔值使用 `true` 或 `false`。
+- 每个 `Arg` 保存一个参数，`<Arg/>` 表示空参数。`<Variable name="MODE"/>` 设置空值，`<Unset name="MODE"/>` 屏蔽变量。
+- 文件和标准输入均使用 UTF-8，可带 BOM，单次导入上限 16 MiB。只接受上述 Backrun 格式。Windows 任务计划程序的原生 XML、未知版本、未知字段和重复的单值字段会被拒绝。
+- 选项可放在文件路径之前或之后。任务名或文件名以 `-` 开头时，用 `--` 结束选项解析，例如 `backrun export -- -worker .\worker.xml`。导入时可用 `--name=-worker`。
 
 ## 移动与排错
 
@@ -170,4 +250,6 @@ go build -trimpath -buildvcs=false -ldflags="-s -w" -o dist/backrun.exe .
 .\integration\Test-Windows.ps1 -Exe .\dist\backrun.exe -Cases T12 -DesktopSeconds 60
 ```
 
-第二条命令覆盖 T03–T11 和 T13–T15，会在 `\Backrun` 下创建唯一命名的临时任务，运行自建演示进程，检查归属后清理。若有其他任务，T11 会跳过全局修复。T13 验证注册时指定配置的三种位置和目标参数透传。T14 核对 `info` 的文本和 JSON 输出及 `status` 的兼容性。T15 验证环境规则的保存、查询、展开、屏蔽和重置，并检查目标程序的实际环境。测试可能产生 Windows 应用程序事件。第三条命令单独运行桌面观察场景，期间可无参数打开和关闭占位窗口。真实注销登录及任务计划程序界面编辑需单独验证。
+第二条命令覆盖 T03–T11 和 T13–T17，会在 `\Backrun` 下创建唯一命名的临时任务，运行自建演示进程，检查归属后清理。若有其他任务，T11 会跳过全局修复。T13–T15 分别验证注册选项与参数透传、任务详情、环境变量管理。T16 验证 XML 往返、预览和替换保护。T17 核对文件与标准输入的相对路径，并使用 PowerShell 管道复制任务。测试可能产生 Windows 应用程序事件。
+
+第三条命令单独运行桌面观察场景，期间可无参数打开和关闭占位窗口。真实注销登录及任务计划程序界面编辑需单独验证。

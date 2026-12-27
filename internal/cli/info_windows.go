@@ -52,13 +52,13 @@ func argumentText(args []string) string {
 	return strings.Join(quoted, " ")
 }
 
-func info(out io.Writer, t scheduler.Task, asJSON bool) error {
+func describeTask(t scheduler.Task) taskInfo {
 	// Resolve defaults and retain saved values exactly as get would.
 	values := make(map[string]string)
 	for _, setting := range t.Config.Settings() {
 		values[setting.Key] = setting.Value
 	}
-	item := taskInfo{
+	return taskInfo{
 		Name: t.Name, Description: t.Config.Description, State: t.State, Autostart: t.Config.Autostart,
 		Executable: t.Config.Executable, Arguments: t.Config.Arguments, WorkingDirectory: values["working-directory"],
 		Environment: summarizeEnv(t.Config),
@@ -66,6 +66,10 @@ func info(out io.Writer, t scheduler.Task, asJSON bool) error {
 		Restart: values["restart"], RestartDelay: values["restart-delay"],
 		LastResult: t.LastResult, Supervisor: t.Command, TaskPath: scheduler.TaskPath(t.Name),
 	}
+}
+
+func info(out io.Writer, t scheduler.Task, asJSON bool) error {
+	item := describeTask(t)
 	if asJSON {
 		if item.Arguments == nil {
 			item.Arguments = []string{}

@@ -70,13 +70,24 @@ func get(out io.Writer, c config.Config, key string) error {
 	return listEnv(out, c)
 }
 
-func Execute(r Request, out, diag io.Writer) error {
+func Execute(r Request, in io.Reader, out, diag io.Writer) error {
+	// Finish reading the XML (possibly from another Backrun process)
+	// before opening the scheduler or taking the management lock.
+	if r.Command == "import" {
+		return importTask(r, in, out)
+	}
 	s, err := core.Open(r.Command, r.Name)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
 	switch r.Command {
+	case "export":
+		t, err := s.Get(r.Name)
+		if err != nil {
+			return err
+		}
+		return exportTask(r, t, out)
 	case "repair":
 		results, warnings, err := s.Repair()
 		if err != nil {

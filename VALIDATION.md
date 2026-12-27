@@ -2,9 +2,16 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-27 0.7 XML 导入导出
+
+- 当前 `dist\backrun.exe` 为 11,864,064 字节，SHA-256 为 `B44CD1AEBBC6F90929A22D3E9951BA3BAFCAE6175E747481A6925006AAD4CDF9`。使用 Go 1.27.5 和 `go generate .` 构建。全量 Go 测试、`go vet ./...`、[T02](scripts/Test-Terminal.ps1) 及普通账户的 [T03–T10、T13–T17](integration/Test-Windows.ps1) 通过。`\Backrun` 中存在其他任务，脚本跳过 T11 全局修复。未执行 T12 桌面观察。
+- T16 将任务导出到文件和标准输出，核对内容一致、默认拒绝覆盖和显式覆盖。删除临时任务后从文件恢复，说明、登录触发器和任务数据一致，导入未启动程序。实际启动后复核了空参数、引号、尾反斜杠和中文。预览不显示参数或变量值。重名、无效 XML、运行中替换均被拒绝，原任务未变。停止后从另一份 EXE 原位替换，保留原任务名称大小写及监管程序路径，省略的配置恢复默认值。
+- T17 在 PowerShell 7.7.0 下验证 `export <name> - | backrun import - -n <copy>`，复制前后的任务数据和中文说明一致。文件和标准输入分别按 XML 所在目录和当前工作目录解析相对路径，启动参数保持原样。另用 `import - --dry-run` 检查 [README 示例](README.md#手写-xml-和相对路径)。临时任务和文件已清理。
+- [配置测试](internal/config/export_test.go) 覆盖空值、多行、特殊字符、带 BOM 的 UTF-8 文件、格式版本、重复字段、非法指令及两种 XML 格式隔离。[导入测试](internal/core/import_windows_test.go) 和 [状态检查](internal/scheduler/store_windows_test.go) 另覆盖无任务目录、无权限、排队中、活动实例和未知状态等情况。
+
 ## 2026-12-25 0.6 任务环境变量
 
-- 当前 `dist\backrun.exe` 为 11,571,712 字节，SHA-256 为 `8BB4D43A7945928587DF488322517FDAC2C7708E3E516CC30379259CC7BDB7EF`。全量 Go 测试、`go vet ./...` 及 [T02](scripts/Test-Terminal.ps1) 通过。
+- 当时的 `dist\backrun.exe` 为 11,571,712 字节，SHA-256 为 `8BB4D43A7945928587DF488322517FDAC2C7708E3E516CC30379259CC7BDB7EF`。全量 Go 测试、`go vet ./...` 及 [T02](scripts/Test-Terminal.ps1) 通过。
 - 本轮普通账户下的 [T03–T10、T13–T15](integration/Test-Windows.ps1) 通过。因 `\Backrun` 下存在其他任务，脚本跳过 T11 全局修复。统一变量名大小写处理后，最终构建再次通过 T10、T15。临时任务已清理。
 - T15 注册并启动演示任务，核对中文、等号、空值、屏蔽、`%SystemRoot%` 单次展开以及 `--` 后同名参数的透传。按名查询可读回原值或模板。`get` 汇总、`info` 文本和 JSON 都只列出名称和操作。重置全部规则后，任务定义不再包含 `Environment`，重新启动的程序中也没有测试变量。
 - T10 触发共享冲突，应用程序事件 104 包含 `stdout` 和 Win32 错误码 32，未出现启动参数和环境变量中的测试值。[监管器测试](internal/supervisor/environment_windows_test.go) 另用子进程验证了原始继承环境、自动重启复用、空值和缺失的区别。

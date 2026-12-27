@@ -70,7 +70,7 @@ func TestParseAdd(t *testing.T) {
 
 func TestHelpForAllCommands(t *testing.T) {
 	root := HelpFor("")
-	for _, name := range []string{"add", "list", "info", "status", "start", "stop", "restart", "get", "set", "reset", "remove", "repair", "help", "run"} {
+	for _, name := range []string{"add", "list", "info", "status", "start", "stop", "restart", "get", "set", "reset", "export", "import", "remove", "repair", "help", "run"} {
 		t.Run(name, func(t *testing.T) {
 			for _, args := range [][]string{{name, "-h"}, {name, "--help"}, {"help", name}} {
 				r, err := Parse(args)
@@ -116,6 +116,15 @@ func TestOptionAliases(t *testing.T) {
 			var tail []string
 			if c.name == "info" && opt.long == jsonOption.long {
 				tail = []string{"demo"}
+			}
+			if c.name == "export" && opt != helpOption {
+				tail = []string{"demo", "task.xml"}
+			}
+			if c.name == "import" && opt != helpOption {
+				if opt.long == "--name" {
+					tail = append(tail, "copy")
+				}
+				tail = append(tail, "task.xml")
 			}
 			if c.name == "add" && opt != helpOption {
 				switch opt.metavar {

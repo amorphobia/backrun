@@ -12,11 +12,13 @@ import (
 type Request struct {
 	Command, Name, Key, Value string
 	Help, JSON                bool
+	File                      string
+	Force, Replace, DryRun    bool
 	Config                    config.Config
 	Env                       config.EnvVar
 }
 
-// Except for add, only leading options belong to Backrun. In particular,
+// Most commands accept only leading options. In particular,
 // values passed to set are always positional, even when they start with "-".
 func (r *Request) leadingOptions(cmd *commandHelp, args []string) ([]string, error) {
 	// Earlier scheduler actions passed a leading dash in a task name literally.
@@ -60,8 +62,12 @@ func Parse(args []string) (Request, error) {
 	if cmd == nil {
 		return r, fmt.Errorf("未知命令 %q", r.Command)
 	}
-	if r.Command == "add" {
+	switch r.Command {
+	case "add":
 		err := r.parseAdd(cmd, args[1:])
+		return r, err
+	case "import", "export":
+		err := r.parseTransfer(cmd, args[1:])
 		return r, err
 	}
 	tail, err := r.leadingOptions(cmd, args[1:])

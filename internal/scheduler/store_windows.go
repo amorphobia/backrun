@@ -34,6 +34,34 @@ type Task struct {
 
 func (t Task) Active() bool { return t.instances > 0 || t.State == "Running" || t.State == "Queued" }
 
+func (t Task) RequireStopped() error {
+	if t.instances != 0 || (t.State != "Ready" && t.State != "Disabled") {
+		return errors.New("任务尚未停止或状态未知，请先执行 stop")
+	}
+	return nil
+}
+
+// CheckAvailable checks for any registration, including tasks not owned by
+// Backrun. An access failure must not be mistaken for an available name.
+func (s *Store) CheckAvailable(name string) error {
+	if err := config.ValidateName(name); err != nil {
+		return err
+	}
+	if s.folder == nil {
+		return nil
+	}
+	var b batch
+	defer b.close()
+	b.method(s.folder, "GetTask", name)
+	if missing(b.err) {
+		return nil
+	}
+	if b.err != nil {
+		return fmt.Errorf("检查任务 %q 是否存在: %w", name, b.err)
+	}
+	return fmt.Errorf("任务 %q 已存在，请使用 --name 指定新名称，或用 --replace 替换已停止的 Backrun 任务", name)
+}
+
 func (s *Store) registered(b *batch, name string) *ole.IDispatch {
 	if err := config.ValidateName(name); err != nil {
 		b.err = err
@@ -228,8 +256,17 @@ func sameDefinition(a, b Task) bool {
 	return a.Name == b.Name && a.Command == b.Command && a.HasLogon == b.HasLogon && reflect.DeepEqual(a.Config, b.Config)
 }
 
-// Re-read before changing the task, preserving unrelated scheduler properties.
 func (s *Store) Update(old, next Task) error {
+	return s.update(old, next, false)
+}
+
+// Replace requires a stopped task even if the configuration is identical.
+func (s *Store) Replace(old, next Task) error {
+	return s.update(old, next, true)
+}
+
+// Re-read before changing the task, preserving unrelated scheduler properties.
+func (s *Store) update(old, next Task, requireStopped bool) error {
 	if old.Name != next.Name {
 		return errors.New("不支持重命名")
 	}
@@ -244,6 +281,11 @@ func (s *Store) Update(old, next Task) error {
 	}
 	if !sameDefinition(current, old) {
 		return errors.New("任务已被其他进程修改，请重试")
+	}
+	if requireStopped {
+		if err := current.RequireStopped(); err != nil {
+			return err
+		}
 	}
 	if sameDefinition(old, next) {
 		return nil
@@ -306,8 +348,8 @@ func (s *Store) Remove(name string) error {
 	if err != nil {
 		return err
 	}
-	if t.Active() || (t.State != "Ready" && t.State != "Disabled") {
-		return errors.New("任务尚未停止，请先执行 stop")
+	if err := t.RequireStopped(); err != nil {
+		return err
 	}
 	b.call(s.folder, "DeleteTask", t.Name, 0)
 	return b.err

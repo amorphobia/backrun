@@ -42,9 +42,16 @@ func validText(s string) bool {
 	}) < 0
 }
 
-func absolute(path string) (string, error) {
+func validatePath(path string) error {
 	if strings.TrimSpace(path) == "" || !validText(path) || strings.ContainsAny(path, "\"<>|*?") {
-		return "", errors.New("请指定有效的文件或目录路径")
+		return errors.New("请指定有效的文件或目录路径")
+	}
+	return nil
+}
+
+func absolute(path string) (string, error) {
+	if err := validatePath(path); err != nil {
+		return "", err
 	}
 	return filepath.Abs(path)
 }

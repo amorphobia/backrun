@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -597,6 +597,129 @@ function Test-T15([string] $Name) {
     $again = Wait-Observation $Name 2
     Wait-Ready $Name
     Assert-Result ($again.Environment.Cleared) 'Reset retained task variables'
+    Remove-Demo $Name
+}
+
+function Test-T16([string] $Name) {
+    $file = Join-Path $scratch '任务 备份.xml'
+    $extra = @('', 'two words', 'a"b', 'with space\', '中文 & <demo>', 'hidden-arg-16')
+    $pending.Add($Name)
+    $null = Invoke-CLI (@('add', $Name, $helper, '-a', '-d', '说明 & <任务>', '-w', '.', '-e', 'T16.err',
+        '-r', 'on-failure', '-t', '750ms', '-E', 'EMPTY=', '-X', 'TEMPLATE=%SystemRoot%;hidden-value-16',
+        '-U', 'BACKRUN_T16_HIDE', '--', (Join-Path $scratch $Name), '0', '45s') + $extra)
+    $source = Confirm-TestTask $Name
+    $before = $source.Xml
+    $data = $source.Definition.Data
+    $null = Invoke-CLI @('export', $Name, $file)
+    $xml = [Text.UTF8Encoding]::new($false, $true).GetString([IO.File]::ReadAllBytes($file)).TrimStart([char]0xfeff).Trim()
+    $root = ([xml]$xml).DocumentElement
+    Assert-Result ($root.LocalName -ceq 'BackrunTask' -and $root.NamespaceURI -ceq 'urn:backrun:export' -and
+        $root.GetAttribute('version') -ceq '1' -and !$xml.Contains($runner) -and !$xml.Contains($sid)) 'Unexpected export format or machine-specific fields'
+    Assert-Result ((Invoke-CLI @('export', $Name, '-')) -ceq $xml) 'File and stdout exports differ'
+    [IO.File]::WriteAllText($file, 'preserve')
+    $null = Invoke-CLI @('export', $Name, $file) -Fail
+    Assert-Result ([IO.File]::ReadAllText($file) -ceq 'preserve') 'Default export overwrote an existing file'
+    $null = Invoke-CLI @('export', $Name, $file, '-f')
+    Assert-Result ([IO.File]::ReadAllText($file).Trim() -ceq $xml) 'Forced export failed'
+    $null = Invoke-CLI @('export', '--force', $Name, $file)
+    $null = Invoke-CLI @('import', $file) -Fail
+    $null = Invoke-CLI @('import', '-d', $file) -Fail
+    Assert-Result ((Get-Task $Name).Xml -ceq $before) 'Duplicate import changed an existing task'
+    Remove-Demo $Name
+
+    $pending.Add($Name)
+    $null = Invoke-CLI @('import', $file, '--replace') -Fail
+    $preview = Invoke-CLI @('import', $file, '--dry-run')
+    Assert-Result ($preview.Contains($Name) -and $preview.Contains($helper) -and
+        $preview -notmatch 'hidden-arg-16|hidden-value-16') 'Preview incomplete or exposed argument or environment values'
+    $null = Invoke-CLI @('status', $Name) -Fail
+    $null = Invoke-CLI @('import', $file)
+    $restored = Confirm-TestTask $Name
+    $def = $restored.Definition
+    Assert-Result ($restored.State -eq 3 -and @(Get-Observations $Name).Count -eq 0 -and $def.Data -ceq $data -and
+        $def.RegistrationInfo.Description -ceq '说明 & <任务>' -and $def.Triggers.Count -eq 1 -and
+        $def.Triggers.Item(1).Enabled -and (Test-Principal $def.Triggers.Item(1).UserId)) 'Import started a task or lost saved settings'
+
+    # An omitted setting in the replacement must revert to its default.
+    $minimal = '<BackrunTask xmlns="urn:backrun:export" version="1"><Name>{0}</Name><Process><Executable>.\target\demo.exe</Executable></Process></BackrunTask>' -f $Name
+    [IO.File]::WriteAllText($file, $minimal)
+    $null = Invoke-CLI @('start', $Name)
+    $seen = Wait-Observation $Name
+    $child = Wait-Observation $Name 1 child
+    Assert-Result ((ConvertTo-Json -InputObject $seen.Arguments) -ceq (ConvertTo-Json -InputObject $extra)) 'Restored arguments changed'
+    $before = (Get-Task $Name).Xml
+    $null = Invoke-CLI @('import', '-r', $file) -Fail
+    Assert-Result ((Get-Task $Name).Xml -ceq $before -and (Test-Alive $child.PID)) 'Replacement changed or stopped a running task'
+    $null = Invoke-CLI @('stop', $Name)
+    $before = (Get-Task $Name).Xml
+    $null = Invoke-CLI @('import', '-d', $file, '-r')
+    Assert-Result ((Get-Task $Name).Xml -ceq $before) 'Replacement preview changed the task'
+    [IO.File]::WriteAllText($file, $minimal.Replace('</Process>', '<Unknown/></Process>'))
+    $null = Invoke-CLI @('import', $file, '--replace') -Fail
+    Assert-Result ((Get-Task $Name).Xml -ceq $before) 'Invalid XML changed an existing task'
+
+    # Replace from the other test copy. The registered supervisor must stay put.
+    $alternate = if ($runner -eq $original) { $moved } else { $original }
+    Copy-Item -LiteralPath $runner -Destination $alternate
+    [IO.File]::WriteAllText($file, $minimal)
+    $null = Invoke-CLI @('import', '--replace', $file, '--name', $Name.ToLowerInvariant()) -Program $alternate
+    $updated = Confirm-TestTask $Name
+    $info = Invoke-CLI @('info', '-j', $Name) | ConvertFrom-Json
+    Assert-Result ($updated.Definition.Triggers.Count -eq 0 -and $info.name -ceq $Name -and $info.supervisor -ceq $runner -and
+        $info.state -ceq 'Ready' -and $info.executable -ceq $helper -and $info.arguments.Count -eq 0 -and
+        (Invoke-CLI @('get', $Name)) -ceq '') 'Replacement merged old settings, changed identity, or started the task'
+    Remove-Demo $Name
+}
+
+function Test-T17([string] $Name) {
+    $dir = Join-Path $scratch '配置 目录'
+    $null = New-Item -ItemType Directory -Path $dir
+    $file = Join-Path $dir 'relative.xml'
+    $xml = @"
+<BackrunTask xmlns="urn:backrun:export" version="1">
+  <Name>$Name</Name>
+  <Description>相对路径 &amp; 管道</Description>
+  <Process>
+    <Executable>..\target\demo.exe</Executable>
+    <Arguments><Arg>.\keep.ini</Arg></Arguments>
+    <WorkingDirectory>.</WorkingDirectory>
+    <Stdin>.\in.bin</Stdin><Stdout>.\out.log</Stdout><Stderr>.\err.log</Stderr>
+  </Process>
+</BackrunTask>
+"@
+    [IO.File]::WriteAllText($file, $xml)
+    $pending.Add($Name)
+    $preview = Invoke-CLI @('import', $file, '-d')
+    Assert-Result ($preview.Contains($helper) -and $preview.Contains((Join-Path $dir 'out.log'))) 'Preview did not resolve file-relative paths'
+    $null = Invoke-CLI @('import', $file)
+    $task = Confirm-TestTask $Name
+    $clone = "$Name clone"
+    $stdinName = "$Name stdin"
+    $pending.Add($clone)
+    $pending.Add($stdinName)
+    $OutputEncoding = [Text.UTF8Encoding]::new($false)
+    Push-Location -LiteralPath $scratch
+    try {
+        $null = & $runner export $Name - | & $runner import - -n $clone
+        Assert-Result ($LASTEXITCODE -eq 0) 'PowerShell export/import pipeline failed'
+        $null = $xml.Replace('..\target\demo.exe', '.\target\demo.exe') | & $runner import --name $stdinName -
+        Assert-Result ($LASTEXITCODE -eq 0) 'Standard input import failed'
+    } finally {
+        Pop-Location
+    }
+    $copy = Confirm-TestTask $clone
+    Assert-Result ($copy.Definition.Data -ceq $task.Definition.Data -and
+        $copy.Definition.RegistrationInfo.Description -ceq '相对路径 & 管道') 'Pipeline lost saved data or Unicode text'
+    $null = Confirm-TestTask $stdinName
+    foreach ($item in $Name, $stdinName) {
+        $base = if ($item -eq $Name) { $dir } else { $scratch }
+        $info = Invoke-CLI @('info', '-j', $item) | ConvertFrom-Json
+        Assert-Result ($info.executable -ceq $helper -and $info.arguments[0] -ceq '.\keep.ini' -and
+            $info.workingDirectory -ceq $base -and $info.stdin -ceq (Join-Path $base 'in.bin') -and
+            $info.stdout -ceq (Join-Path $base 'out.log') -and $info.stderr -ceq (Join-Path $base 'err.log')) "Wrong relative path base for $item"
+    }
+    Remove-Demo $stdinName
+    Remove-Demo $clone
     Remove-Demo $Name
 }
 

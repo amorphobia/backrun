@@ -9,7 +9,18 @@ import (
 	"strings"
 )
 
-const taskNamespace = "urn:backrun:task"
+var taskRoot = xml.Name{Space: "urn:backrun:task", Local: "Backrun"}
+
+type documentXML struct {
+	XMLName     xml.Name
+	Version     string `xml:"version,attr"`
+	Name        string `xml:",omitempty"`
+	Description string `xml:",omitempty"`
+	Autostart   *bool  `xml:",omitempty"`
+	Process     processXML
+	Restart     *restartXML     `xml:",omitempty"`
+	Environment *environmentXML `xml:",omitempty"`
+}
 
 type processXML struct {
 	Executable       string
@@ -42,14 +53,13 @@ func Encode(c Config) (string, error) {
 	if err := c.Validate(); err != nil {
 		return "", err
 	}
-	doc := struct {
-		XMLName     xml.Name
-		Version     string `xml:"version,attr"`
-		Process     processXML
-		Restart     *restartXML     `xml:",omitempty"`
-		Environment *environmentXML `xml:",omitempty"`
-	}{
-		XMLName: xml.Name{Space: taskNamespace, Local: "Backrun"},
+	b, err := xml.Marshal(c.document(taskRoot))
+	return string(b), err
+}
+
+func (c Config) document(root xml.Name) documentXML {
+	doc := documentXML{
+		XMLName: root,
 		Version: "1",
 		Process: processXML{
 			Executable: c.Executable, Arguments: c.Arguments,
@@ -72,22 +82,22 @@ func Encode(c Config) (string, error) {
 			})
 		}
 	}
-	b, err := xml.Marshal(doc)
-	return string(b), err
+	return doc
 }
 
-// Every v1 element has a unique parent. Arguments and Environment are lists.
+// Both formats share the same process settings. Only an export can
+// contain the metadata stored elsewhere in a registered task.
 var children = map[string][]string{
-	"":            {"Backrun"},
 	"Backrun":     {"Process", "Restart", "Environment"},
+	"BackrunTask": {"Name", "Description", "Autostart", "Process", "Restart", "Environment"},
 	"Process":     {"Executable", "Arguments", "WorkingDirectory", "Stdin", "Stdout", "Stderr"},
 	"Arguments":   {"Arg"},
 	"Restart":     {"Policy", "Delay"},
 	"Environment": {"Variable", "Unset"},
 }
 
-func (c *Config) readAttributes(start xml.StartElement) error {
-	if start.Name.Space != taskNamespace {
+func (c *Config) readAttributes(start xml.StartElement, root xml.Name) error {
+	if start.Name.Space != root.Space {
 		return errors.New("Backrun XML 命名空间不匹配")
 	}
 	tag := start.Name.Local
@@ -103,7 +113,7 @@ func (c *Config) readAttributes(start xml.StartElement) error {
 		switch {
 		case a.Name.Space == "xmlns" || a.Name == (xml.Name{Local: "xmlns"}):
 			// Namespace declarations have already been resolved by Decoder.
-		case tag == "Backrun" && a.Name == version:
+		case start.Name == root && a.Name == version:
 			if a.Value != "1" {
 				return errors.New("不支持的 Backrun 配置版本")
 			}
@@ -118,7 +128,7 @@ func (c *Config) readAttributes(start xml.StartElement) error {
 			return errors.New("Backrun XML 含有未知属性")
 		}
 	}
-	if tag == "Backrun" && !seen[version] {
+	if start.Name == root && !seen[version] {
 		return errors.New("缺少 Backrun 配置版本")
 	}
 	if isRule {
@@ -131,17 +141,35 @@ func (c *Config) readAttributes(start xml.StartElement) error {
 // silently ignore or overwrite it. In particular, an update must never drop
 // fields belonging to a future version of Backrun.
 func Decode(data string) (Config, error) {
-	var c Config
+	var c parsedXML
+	if err := c.decode(strings.NewReader(data), taskRoot); err != nil {
+		return Config{}, err
+	}
+	if err := c.Validate(); err != nil {
+		return Config{}, err
+	}
+	return c.Config, nil
+}
+
+type parsedXML struct {
+	Name string
+	Config
+}
+
+func (c *parsedXML) decode(r io.Reader, root xml.Name) error {
+	var autostart string
 	values := map[string]*string{
+		"Name": &c.Name, "Description": &c.Description, "Autostart": &autostart,
 		"Executable": &c.Executable, "WorkingDirectory": &c.WorkingDirectory,
 		"Stdin": &c.Stdin, "Stdout": &c.Stdout, "Stderr": &c.Stderr,
 		"Policy": &c.Restart, "Delay": &c.RestartDelay,
 	}
-	d := xml.NewDecoder(strings.NewReader(data))
+	d := xml.NewDecoder(r)
 	stack := []string{""}
 	seen := make(map[string]bool)
 	var text strings.Builder
 	for {
+		offset := d.InputOffset()
 		token, err := d.Token()
 		if err == io.EOF {
 			break
@@ -149,17 +177,23 @@ func Decode(data string) (Config, error) {
 		if err != nil {
 			// Decoder errors may contain malformed input, including secrets.
 			line, column := d.InputPos()
-			return Config{}, fmt.Errorf("Backrun XML 无效（第 %d 行，第 %d 列）", line, column)
+			return fmt.Errorf("Backrun XML 无效（第 %d 行，第 %d 列）", line, column)
 		}
 		parent := stack[len(stack)-1]
 		switch t := token.(type) {
 		case xml.StartElement:
 			key := t.Name.Local
-			if !slices.Contains(children[parent], key) || (seen[key] && parent != "Arguments" && parent != "Environment") {
-				return Config{}, errors.New("Backrun XML 元素未知、重复或位置无效")
+			if parent == "" {
+				if t.Name != root || seen[key] {
+					return fmt.Errorf("需要唯一的 %s 根元素，命名空间为 %s", root.Local, root.Space)
+				}
+			} else if !slices.Contains(children[parent], key) || (seen[key] && parent != "Arguments" && parent != "Environment") {
+				line, column := d.InputPos()
+				return fmt.Errorf("Backrun XML 元素未知、重复或位置无效（第 %d 行，第 %d 列）", line, column)
 			}
-			if err := c.readAttributes(t); err != nil {
-				return Config{}, err
+			if err := c.readAttributes(t, root); err != nil {
+				line, column := d.InputPos()
+				return fmt.Errorf("%w（第 %d 行，第 %d 列）", err, line, column)
 			}
 			seen[key] = true
 			stack = append(stack, key)
@@ -167,7 +201,7 @@ func Decode(data string) (Config, error) {
 			if parent == "Arg" || parent == "Variable" || values[parent] != nil {
 				text.Write(t)
 			} else if parent == "Unset" || strings.Trim(string(t), " \t\r\n") != "" {
-				return Config{}, errors.New("Backrun XML 容器含有意外文本")
+				return errors.New("Backrun XML 容器含有意外文本")
 			}
 		case xml.EndElement:
 			if parent == "Arg" {
@@ -175,23 +209,30 @@ func Decode(data string) (Config, error) {
 			} else if parent == "Variable" {
 				c.Environment[len(c.Environment)-1].Value = text.String()
 			} else if value := values[parent]; value != nil {
-				if text.Len() == 0 {
-					return Config{}, fmt.Errorf("Backrun XML 元素 %s 不能为空", parent)
+				if text.Len() == 0 && parent != "Description" {
+					return fmt.Errorf("Backrun XML 元素 %s 不能为空", parent)
 				}
 				*value = text.String()
 			}
 			text.Reset()
 			stack = stack[:len(stack)-1]
 		case xml.Comment:
+		case xml.ProcInst:
+			if root != exportRoot || offset != 0 || t.Target != "xml" || !xmlDeclaration.Match(t.Inst) {
+				return errors.New("只支持文档开头的 XML 1.0 UTF-8 声明")
+			}
 		default:
-			return Config{}, errors.New("Backrun XML 不支持指令")
+			return errors.New("Backrun XML 不支持指令")
 		}
 	}
-	if !seen["Backrun"] {
-		return Config{}, errors.New("缺少 Backrun 配置")
+	if !seen[root.Local] {
+		return errors.New("缺少 Backrun 配置")
 	}
-	if err := c.Validate(); err != nil {
-		return Config{}, err
+	if seen["Autostart"] {
+		if autostart != "true" && autostart != "false" {
+			return errors.New("Autostart 仅支持 true 或 false")
+		}
+		c.Autostart = autostart == "true"
 	}
-	return c, nil
+	return nil
 }

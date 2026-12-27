@@ -7,6 +7,28 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestRequireStopped(t *testing.T) {
+	for _, state := range []string{"Ready", "Disabled", "Running", "Queued", "Unknown", ""} {
+		for _, instances := range []int32{0, 1} {
+			task := Task{State: state, instances: instances}
+			allowed := instances == 0 && (state == "Ready" || state == "Disabled")
+			if (task.RequireStopped() == nil) != allowed {
+				t.Errorf("state %q, instances %d: allowed should be %t", state, instances, allowed)
+			}
+		}
+	}
+}
+
+func TestCheckAvailableWithoutFolder(t *testing.T) {
+	s := new(Store)
+	if err := s.CheckAvailable("demo"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckAvailable("invalid/name"); err == nil {
+		t.Fatal("preview accepted invalid name")
+	}
+}
+
 func TestTaskHistory(t *testing.T) {
 	const notRun = int32(windows.SCHED_S_TASK_HAS_NOT_RUN)
 	for _, tm := range []time.Time{{}, time.Date(1999, 11, 30, 0, 0, 0, 0, time.Local)} {
