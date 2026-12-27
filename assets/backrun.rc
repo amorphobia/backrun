@@ -1,3 +1,6 @@
+// MyGo uses icon group 1 for both main and dialog windows.
+1 ICON "backrun.ico"
+
 // CREATEPROCESS_MANIFEST_RESOURCE_ID, RT_MANIFEST
 1 24 "backrun.manifest"
 

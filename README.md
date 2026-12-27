@@ -351,7 +351,9 @@ go vet ./...
 go build -trimpath -ldflags="-s -w" -o dist/backrun.exe .
 ```
 
-构建前请运行 `go generate .`。[资源生成程序](assets/generate.go) 调用 `windres`，根据 [应用清单](assets/backrun.manifest)、[资源定义](assets/backrun.rc) 和 [版本号](internal/version/version.go) 生成 `backrun_windows_amd64.syso`。Git 会忽略这个文件。`go build` 会自动链接已有的资源文件，但不会运行生成命令。运行时无需单独的 manifest 文件。
+构建前请运行 `go generate .`。[资源生成程序](assets/generate.go) 用 MyGo 将 [`assets/backrun.svg`](assets/backrun.svg) 分别渲染为 16、20、24、32、40、48、64、128 和 256 px，打包为临时 ICO。随后 `windres` 按照[资源定义](assets/backrun.rc)，将图标、[应用清单](assets/backrun.manifest)和[版本号](internal/version/version.go) 编译到 `backrun_windows_amd64.syso`。临时 ICO 会自动清理，Git 会忽略 `.syso`。
+
+`go build` 会自动链接已有的资源文件，但不会运行生成命令。修改 SVG、清单或版本号后，请重新运行 `go generate .` 再构建。EXE、主窗口和任务编辑窗口共用内嵌图标，运行时无需额外的资源文件。
 
 `version` 与 Windows 文件属性共用版本号。默认构建时 Go 会在可用时记录 Git 提交和工作区修改状态。使用源码压缩包或显式指定 `-buildvcs=false` 时，缺少提交记录会显示“未知”。运行时无需安装 Git。
 

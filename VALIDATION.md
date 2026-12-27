@@ -2,6 +2,12 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-27 应用图标
+
+- 在 `9f9337d` 基础上执行 `go generate .`，全量 Go 测试、`go vet ./...` 和 `go vet ./assets/generate.go` 通过。[图标测试](resources_windows_test.go) 从测试程序中读取 ID 1 的图标组，逐项对照 [SVG 源文件](assets/backrun.svg) 的渲染结果。
+- 在路径含空格、没有预生成资源的独立副本中重新生成，所得 `.syso` 与工作区重复生成的结果一致。破坏副本中的 SVG 后，生成命令按预期失败，保留原资源并清理临时目录。
+- Windows 11 上使用 `LoadImageW` 逐一加载独立构建的 EXE 内的九种尺寸，均为 32 位，像素与选定原型相同。清单与源文件一致，版本仍为 `0.10.0`。启动独立 GUI 进程，确认主窗口类的大、小图标句柄均有效，关闭后退出码为 0。未在 Windows Server 上实测。
+
 ## 2026-12-27 0.10 事件记录
 
 - 在 `4ee21dc` 基础上生成资源并构建，`dist\backrun.exe` 为 12,250,112 字节，SHA-256 为 `82BCC2E8F5F9F4C3D8DAE5F5698AD18204E631274FFF3C266DED8D99B01464D5`。[T02](scripts/Test-Terminal.ps1) 已验证三个终端、19 个子命令的帮助、非法条数的退出码和 `0.10.0` 版本资源。
