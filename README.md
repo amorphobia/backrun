@@ -384,7 +384,7 @@ go build -trimpath -ldflags="-s -w" -o dist/backrun.exe .
 
 如需对照旧系统的窗口行为，可在构建命令中将链接选项改为 `-ldflags="-H=windowsgui -s -w"`，另存为 `dist/backrun-gui.exe`。这种构建在交互式 PowerShell 直调时可能提前返回，需要 `| Out-Host` 等待。
 
-发布时只需 `dist\backrun.exe`。Go 测试使用自建进程和临时文件，不会注册任务。以下显式验收需要普通用户的交互桌面，以及 PowerShell 7.2+、Windows PowerShell 5.1 和 CMD。
+运行时只需 `dist\backrun.exe`。Go 测试使用自建进程和临时文件，不会注册任务。以下显式验收需要普通用户的交互桌面，以及 PowerShell 7.2+、Windows PowerShell 5.1 和 CMD。
 
 ```powershell
 .\scripts\Test-Terminal.ps1 -Exe .\dist\backrun.exe
@@ -406,3 +406,7 @@ try {
     Remove-Item Env:BACKRUN_TEST_SCHEDULER
 }
 ```
+
+## 开源许可
+
+Backrun 采用 [GNU 通用公共许可证第 3 版](LICENSE)（`GPL-3.0-only`）授权。
