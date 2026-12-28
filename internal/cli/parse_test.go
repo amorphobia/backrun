@@ -52,6 +52,9 @@ func TestParseCommands(t *testing.T) {
 		{[]string{"info", name}, Request{Command: "info", Name: name}},
 		{[]string{"get", name}, Request{Command: "get", Name: name}},
 		{[]string{"get", name, "restart"}, Request{Command: "get", Name: name, Key: "restart"}},
+		{[]string{"get", name, "restart-reset-after"}, Request{Command: "get", Name: name, Key: "restart-reset-after"}},
+		{[]string{"set", name, "restart-max-delay", "2s"}, Request{Command: "set", Name: name, Key: "restart-max-delay", Value: "2s"}},
+		{[]string{"reset", name, "restart-limit"}, Request{Command: "reset", Name: name, Key: "restart-limit"}},
 		{[]string{"get", name, "executable"}, Request{Command: "get", Name: name, Key: "executable"}},
 		{[]string{"get", name, "arguments"}, Request{Command: "get", Name: name, Key: "arguments"}},
 		{[]string{"set", name, "executable", `.\工具 A\app.exe`}, Request{Command: "set", Name: name, Key: "executable", Value: `.\工具 A\app.exe`}},
@@ -212,6 +215,8 @@ func TestOptionAliases(t *testing.T) {
 					tail = append(tail, "MODE=prod")
 				case "NAME":
 					tail = append(tail, "MODE")
+				case "<duration>":
+					tail = append(tail, "1m")
 				case "":
 				default:
 					value, err := (config.Config{}).Get(strings.TrimPrefix(opt.long, "--"))
@@ -282,6 +287,7 @@ func TestParseInvalid(t *testing.T) {
 		{"set", "x", "arguments"}, {"set", "x", "arguments", "value"}, {"set", "x", "arguments", "--", "a\x00b"},
 		{"set", "x", "executable", ""}, {"set", "x", "executable", "x.exe", "--", "extra"},
 		{"set", "x", "restart-delay", "0s"}, {"set", "x", "autostart", "yes"},
+		{"set", "x", "restart-max-delay", ""}, {"set", "x", "restart-limit", "1.5"}, {"set", "x", "restart-reset-after", "0s"},
 		{"run"}, {"stop", ""}, {"restart", "x", "y"}, {"status", " x"}, {"remove", `a\b`},
 	} {
 		if _, err := Parse(args); err == nil {

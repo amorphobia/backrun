@@ -198,6 +198,9 @@ func TestInstanceOverview(t *testing.T) {
 			}
 		}
 		check("首进程运行中", "PID 12008", "PID 7744", "0.11.0", "abcdef0", "本轮启动", "08:01:02", "00:01:05", "3 次")
+		if tt.HasText("连续") || tt.HasText("本次延迟") {
+			t.Fatal("legacy supervisor invented retry details", tt.Texts())
+		}
 		if err := tt.Click(tasks[1].Name); err != nil {
 			t.Fatal(err)
 		}
@@ -206,10 +209,12 @@ func TestInstanceOverview(t *testing.T) {
 			t.Fatal("previous instance retained", tt.Texts())
 		}
 
+		count, limit := uint64(2), uint64(5)
 		m.instances[tasks[1].Name] = &instance.Details{Phase: instance.Waiting, SupervisorPID: 8877, StartedAt: start,
-			UptimeSeconds: 65, NextRestartAt: &next, Version: "0.11.0"}
+			UptimeSeconds: 65, NextRestartAt: &next, Version: "0.13.0", RestartCount: 17,
+			ConsecutiveRestarts: &count, RestartLimit: &limit, RestartDelay: "20s"}
 		tt.Frame()
-		check("等待自动重启", "上轮启动", "00:01:05", "下次重启", "08:02:12")
+		check("等待自动重启", "上轮启动", "00:01:05", "下次重启", "08:02:12", "累计 17 次", "连续 2 / 5 次", "本次延迟 20s")
 		delete(m.instances, tasks[1].Name)
 		tt.Frame()
 		check("运行实例", "配置状态", "未知")

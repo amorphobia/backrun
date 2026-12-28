@@ -52,6 +52,7 @@ func TestTransferOutput(t *testing.T) {
 	task := scheduler.Task{Name: "Demo", Command: `C:\backrun.exe`, Config: config.Config{
 		Executable: `C:\app.exe`, Arguments: []string{"private-arg", ""},
 		Environment: []config.EnvVar{{Name: "MODE", Value: "private-env"}},
+		Restart:     "on-failure", RestartMaxDelay: "2m", RestartLimit: "4", RestartResetAfter: "3m",
 	}}
 	var out bytes.Buffer
 	if err := previewImport(&out, task, "新建"); err != nil {
@@ -59,6 +60,11 @@ func TestTransferOutput(t *testing.T) {
 	}
 	if strings.Contains(out.String(), "private") || !strings.Contains(out.String(), "MODE") || !strings.Contains(out.String(), task.Config.Executable) {
 		t.Fatalf("bad preview: %q", out.String())
+	}
+	for _, row := range []string{"最大延迟    2m", "重启上限    4 次", "稳定时长    3m"} {
+		if !strings.Contains(out.String(), row) {
+			t.Errorf("preview missing %q: %s", row, out.String())
+		}
 	}
 	out.Reset()
 	r := Request{File: "-"}

@@ -17,12 +17,16 @@ func TestExportRoundTrip(t *testing.T) {
 	const name = "任务 & 𠮷"
 	for _, want := range []Config{
 		{Executable: `D:\worker.exe`},
+		{Executable: `D:\worker.exe`, RestartLimit: "2"},
+		{Executable: `D:\worker.exe`, RestartMaxDelay: "50s"},
+		{Executable: `D:\worker.exe`, RestartResetAfter: "20s"},
 		{
 			Description: "  说明 & <测试>\r\n尾部 ", Autostart: true,
 			Executable: `D:\测试 & 工具\worker.exe`, WorkingDirectory: `D:\测试 目录`,
 			Arguments: []string{"", "  前后  ", "引号\"'", "end\\", "]]>", "\t\n\r\n", "中文", ""},
 			Stdin:     `C:\files\in`, Stdout: `C:\files\out`, Stderr: `\\.\NUL`,
 			Restart: "on-failure", RestartDelay: "5000ms",
+			RestartMaxDelay: "2m", RestartLimit: "5", RestartResetAfter: "10m",
 			Environment: []EnvVar{
 				{Name: "A", Value: "  x=y 中文\t\r\n&<  "}, {Name: "B"},
 				{Name: "Path", Value: `D:\bin;%PATH%`, Expand: true}, {Name: "Proxy", Unset: true},
@@ -103,6 +107,8 @@ func TestExportValidation(t *testing.T) {
 		"no process":    exportStart + name + exportEnd,
 		"boolean":       exportStart + name + process + "<Autostart>1</Autostart>" + exportEnd,
 		"unknown":       exportStart + name + process + "<SECRET/>" + exportEnd,
+		"max delay":     exportStart + name + process + "<Restart><MaxDelay>2s</MaxDelay></Restart>" + exportEnd,
+		"bad limit":     exportStart + name + process + "<Restart><Limit>SECRET</Limit></Restart>" + exportEnd,
 		"bad rule":      exportStart + name + process + `<Environment><Unset name="A">SECRET</Unset></Environment>` + exportEnd,
 		"multiple":      good + good,
 		"mixed":         good + "SECRET",

@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -1043,6 +1043,78 @@ function Test-T23([string] $Name) {
     $null = Invoke-CLI @('set', $Name, 'arguments', '--')
     Assert-Result ((Invoke-CLI @('info', '-j', $Name) | ConvertFrom-Json).arguments.Count -eq 0) 'Empty replacement left arguments'
     Remove-Demo $Name
+}
+
+function Test-T24([string] $Name) {
+    $pending.Add($Name)
+    $null = Invoke-CLI @('add', $Name, $helper, '-r', 'on-failure', '-t', '2s', '-m', '5s', '-n', '3', '-s', '2m',
+        '--', (Join-Path $scratch $Name), '23', '0s', '--probe-runtime')
+    $null = Confirm-TestTask $Name
+    $file = Join-Path $scratch 'T24.xml'
+    $null = Invoke-CLI @('export', $Name, $file)
+    $null = Invoke-CLI @('set', $Name, 'restart-delay', '6s') -Fail
+    $null = Invoke-CLI @('reset', $Name, 'restart-limit')
+    Assert-Result ((Invoke-CLI @('get', $Name, 'restart-limit')) -ceq '0') 'Reset did not remove the restart limit'
+    $null = Invoke-CLI @('import', $file, '--replace')
+    $null = Confirm-TestTask $Name
+    $info = Invoke-CLI @('info', $Name, '-j') | ConvertFrom-Json
+    Assert-Result ($info.restartMaxDelay -ceq '5s' -and $info.restartLimit -eq 3 -and
+        $info.restartResetAfter -ceq '2m') 'Restart settings lost in XML round trip'
+
+    # A scheduled retry does not count until its process actually starts.
+    $null = Invoke-CLI @('start', $Name)
+    $run = Wait-Observation $Name
+    $delays = @(2, 4, 5)
+    for ($i = 0; $i -lt $delays.Count; $i++) {
+        $released = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+        [IO.File]::WriteAllText((Join-Path $scratch "$Name.release-$($run.PID)"), '')
+        $waiting = Wait-RuntimePhase $Name 'waiting'
+        Assert-Result ($waiting.supervisorPid -eq $run.Parent -and $waiting.restartCount -eq $i -and
+            $waiting.consecutiveRestarts -eq $i -and $waiting.restartLimit -eq 3 -and
+            $waiting.restartDelay -ceq "$($delays[$i])s") "Wrong backoff or counters after $i restarts"
+        $run = Wait-Observation $Name ($i + 2)
+        Assert-Result ($run.Parent -eq $waiting.supervisorPid -and
+            $run.Millis -ge $released + 1000 * $delays[$i] - 50) "Early or duplicate launch after $i restarts"
+    }
+    [IO.File]::WriteAllText((Join-Path $scratch "$Name.release-$($run.PID)"), '')
+    Wait-Ready $Name 23
+    Assert-Result (@(Get-Observations $Name).Count -eq 4) 'Expected one initial launch and exactly three retries'
+    $events = @(Invoke-CLI @('log', $Name, '-j') | ConvertFrom-Json)
+    $limit = @($events | Where-Object id -EQ 105)
+    Assert-Result (202 -in $events.id -and $limit.Count -eq 1 -and $limit[0].level -ceq 'error' -and
+        $limit[0].message -match '3.*23') 'Missing retry warning, limit or final exit code in the task log'
+    Remove-Demo $Name
+
+    # A stable second run restores the retry budget and initial delay, even with pending edits.
+    $stable = "$Name stable"
+    $pending.Add($stable)
+    $null = Invoke-CLI @('add', $stable, $helper, '--restart', 'always', '--restart-delay', '4s',
+        '--restart-max-delay', '8s', '--restart-limit', '1', '--restart-reset-after', '4s',
+        '--', (Join-Path $scratch $stable), '0', '0s', '--probe-runtime')
+    $null = Confirm-TestTask $stable
+    $null = Invoke-CLI @('start', $stable)
+    $first = Wait-Observation $stable
+    [IO.File]::WriteAllText((Join-Path $scratch "$stable.release-$($first.PID)"), '')
+    $second = Wait-Observation $stable 2
+    $live = Wait-RuntimePhase $stable 'running'
+    Assert-Result ($live.consecutiveRestarts -eq 1 -and $live.restartCount -eq 1) 'First retry not counted'
+    $null = Invoke-CLI @('set', $stable, 'restart-limit', '2')
+    $null = Invoke-CLI @('set', $stable, 'restart-max-delay', '10s')
+    $null = Invoke-CLI @('set', $stable, 'restart-reset-after', '2m')
+    Wait-Result {
+        $runtime = (Invoke-CLI @('status', $stable, '-j') | ConvertFrom-Json).runtime
+        $null -ne $runtime -and $runtime.uptimeSeconds -ge 4 -and $runtime.consecutiveRestarts -eq 0
+    } 'stable run to reset the consecutive restart count'
+    $live = Wait-RuntimePhase $stable 'running'
+    Assert-Result ($live.restartCount -eq 1 -and $live.restartLimit -eq 1 -and $live.configState -ceq 'pending' -and
+        (($live.changedKeys | Sort-Object) -join ',') -ceq 'restart-limit,restart-max-delay,restart-reset-after') 'Pending edits changed the active policy'
+    [IO.File]::WriteAllText((Join-Path $scratch "$stable.release-$($second.PID)"), '')
+    $waiting = Wait-RuntimePhase $stable 'waiting'
+    Assert-Result ($waiting.restartDelay -ceq '4s' -and $waiting.consecutiveRestarts -eq 0 -and
+        $waiting.restartCount -eq 1) 'Stable run did not reset the backoff or lost the lifetime count'
+    $null = Invoke-CLI @('stop', $stable)
+    Assert-Result (@(Get-Observations $stable).Count -eq 2 -and !(Test-Alive $first.Parent)) 'Stop did not interrupt the retry'
+    Remove-Demo $stable
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

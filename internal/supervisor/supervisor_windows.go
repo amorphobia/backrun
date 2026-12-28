@@ -27,13 +27,32 @@ func shouldRestart(policy string, code uint32) bool {
 	return policy == "always" || (policy == "on-failure" && code != 0)
 }
 
+// Restart decisions must also work when shared memory is unavailable.
+// Measure from the successful launch until the entire Job has drained.
+type attempt struct {
+	live        *instance.Publisher
+	started     time.Time
+	consecutive uint64
+}
+
+func (a *attempt) nextDelay(c config.Config, ended time.Time) (time.Duration, bool) {
+	if ended.Sub(a.started) >= c.ResetAfter() {
+		a.consecutive = 0
+	}
+	if limit := c.Limit(); limit > 0 && a.consecutive >= limit {
+		return 0, false
+	}
+	return c.RetryDelay(a.consecutive), true
+}
+
 func run(c config.Config, log *events, live *instance.Publisher, beforeRetry func() error) uint32 {
 	env, err := taskEnvironment(c.Environment)
 	if err != nil {
 		return log.fail(&failure{eventlog.Config, "准备目标进程环境", err})
 	}
+	round := attempt{live: live}
 	for {
-		code, failed := runOnce(c, env, log, live)
+		code, failed := runOnce(c, env, log, &round)
 		ended := time.Now()
 		if failed != nil {
 			return log.fail(failed)
@@ -46,15 +65,19 @@ func run(c config.Config, log *events, live *instance.Publisher, beforeRetry fun
 		if !shouldRestart(c.Policy(), code) {
 			return code
 		}
-		delay := c.Delay()
-		log.emit(eventlog.Restart, fmt.Sprintf("首进程退出码 %d，计划在 %s 后重启", code, delay))
+		delay, allowed := round.nextDelay(c, ended)
+		if !allowed {
+			log.emit(eventlog.RestartLimit, fmt.Sprintf("已达到连续重启上限 %d 次，停止重试，首进程退出码 %d", c.Limit(), code))
+			return code
+		}
+		log.emit(eventlog.Restart, fmt.Sprintf("首进程退出码 %d，已连续重启 %d 次，计划在 %s 后重启", code, round.consecutive, delay))
 		// Task Scheduler stops this process itself. The delay is entirely
 		// local to it, so no scheduled wakeup survives a manual stop.
-		next := time.Now().Add(delay)
-		live.WaitingUntil(ended, next)
-		time.Sleep(time.Until(next))
+		live.WaitingUntil(ended, delay, round.consecutive)
+		time.Sleep(time.Until(ended.Add(delay)))
 		if err := beforeRetry(); err != nil {
 			return log.fail(&failure{eventlog.Config, "等待重启许可", err})
 		}
+		round.consecutive++
 	}
 }

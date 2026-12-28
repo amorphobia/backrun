@@ -32,8 +32,11 @@ type processXML struct {
 }
 
 type restartXML struct {
-	Policy string `xml:",omitempty"`
-	Delay  string `xml:",omitempty"`
+	Policy     string `xml:",omitempty"`
+	Delay      string `xml:",omitempty"`
+	MaxDelay   string `xml:",omitempty"`
+	Limit      string `xml:",omitempty"`
+	ResetAfter string `xml:",omitempty"`
 }
 
 type environmentXML struct {
@@ -67,8 +70,12 @@ func (c Config) document(root xml.Name) documentXML {
 			Stdin:            c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr,
 		},
 	}
-	if c.Restart != "" || c.RestartDelay != "" {
-		doc.Restart = &restartXML{Policy: c.Restart, Delay: c.RestartDelay}
+	restart := restartXML{
+		Policy: c.Restart, Delay: c.RestartDelay, MaxDelay: c.RestartMaxDelay,
+		Limit: c.RestartLimit, ResetAfter: c.RestartResetAfter,
+	}
+	if restart != (restartXML{}) {
+		doc.Restart = &restart
 	}
 	if len(c.Environment) != 0 {
 		doc.Environment = &environmentXML{}
@@ -92,7 +99,7 @@ var children = map[string][]string{
 	"BackrunTask": {"Name", "Description", "Autostart", "Process", "Restart", "Environment"},
 	"Process":     {"Executable", "Arguments", "WorkingDirectory", "Stdin", "Stdout", "Stderr"},
 	"Arguments":   {"Arg"},
-	"Restart":     {"Policy", "Delay"},
+	"Restart":     {"Policy", "Delay", "MaxDelay", "Limit", "ResetAfter"},
 	"Environment": {"Variable", "Unset"},
 }
 
@@ -163,6 +170,7 @@ func (c *parsedXML) decode(r io.Reader, root xml.Name) error {
 		"Executable": &c.Executable, "WorkingDirectory": &c.WorkingDirectory,
 		"Stdin": &c.Stdin, "Stdout": &c.Stdout, "Stderr": &c.Stderr,
 		"Policy": &c.Restart, "Delay": &c.RestartDelay,
+		"MaxDelay": &c.RestartMaxDelay, "Limit": &c.RestartLimit, "ResetAfter": &c.RestartResetAfter,
 	}
 	d := xml.NewDecoder(r)
 	stack := []string{""}

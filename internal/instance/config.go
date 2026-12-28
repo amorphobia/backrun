@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
 )
@@ -70,9 +71,22 @@ func fingerprints(c config.Config) []byte {
 	return result
 }
 
+// The three numeric retry settings are carried separately to preserve
+// the configV1 layout and stay within the existing one-KiB shared page.
+type retrySettings struct {
+	maxDelay   time.Duration
+	limit      uint64
+	resetAfter time.Duration
+}
+
+func retryConfig(c config.Config) retrySettings {
+	return retrySettings{c.MaxDelay(), c.Limit(), c.ResetAfter()}
+}
+
 // A nil slice means that comparison was unavailable, including on 0.11.
 // An empty, non-nil slice means that every process setting matches.
-func changes(before, after []byte) []string {
+func changes(before []byte, retry retrySettings, saved config.Config) []string {
+	after := fingerprints(saved)
 	if len(before) != len(processFields)*sha256.Size || len(after) != len(before) {
 		return nil
 	}
@@ -83,10 +97,19 @@ func changes(before, after []byte) []string {
 			keys = append(keys, field.key)
 		}
 	}
+	if retry.maxDelay != saved.MaxDelay() {
+		keys = append(keys, "restart-max-delay")
+	}
+	if retry.limit != saved.Limit() {
+		keys = append(keys, "restart-limit")
+	}
+	if retry.resetAfter != saved.ResetAfter() {
+		keys = append(keys, "restart-reset-after")
+	}
 	return keys
 }
 
 // ChangedKeys compares two saved definitions using the same rules as a live read.
 func ChangedKeys(before, after config.Config) []string {
-	return changes(fingerprints(before), fingerprints(after))
+	return changes(fingerprints(before), retryConfig(before), after)
 }

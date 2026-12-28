@@ -37,6 +37,7 @@ func TestInfoDefaults(t *testing.T) {
 		"executable": "D:\\App\\worker.exe", "arguments": []any{}, "workingDirectory": "D:\\App",
 		"environment": []any{},
 		"stdin":       "NUL", "stdout": "NUL", "stderr": "NUL", "restart": "never", "restartDelay": "5s",
+		"restartMaxDelay": "", "restartLimit": float64(0), "restartResetAfter": "1m",
 		"lastRun": nil, "lastResult": nil, "supervisor": "D:\\Tools\\backrun.exe", "taskPath": "\\Backrun\\服务 A",
 		"runtime": nil,
 	}
@@ -47,7 +48,8 @@ func TestInfoDefaults(t *testing.T) {
 	if err := info(&out, task, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range []string{"启动参数    （无）", "环境变量    继承，无自定义规则", "上次运行    未知", "上次结果    未知", "重启延迟    5s"} {
+	for _, row := range []string{"启动参数    （无）", "环境变量    继承，无自定义规则", "上次运行    未知", "上次结果    未知",
+		"重启延迟    5s", "最大延迟    未设置（固定延迟）", "重启上限    不限", "稳定时长    1m"} {
 		if !strings.Contains(out.String(), row) {
 			t.Errorf("missing %q in %q", row, out.String())
 		}
@@ -104,7 +106,7 @@ func TestInfoSavedSettings(t *testing.T) {
 		Config: config.Config{
 			Description: "第一行\n第二行", Autostart: true, Executable: "D:\\worker.exe", Arguments: slices.Clone(args),
 			WorkingDirectory: "D:\\work dir", Stdin: "D:\\in", Stdout: "D:\\out", Stderr: "D:\\err",
-			Restart: "on-failure", RestartDelay: "5000ms",
+			Restart: "on-failure", RestartDelay: "5000ms", RestartMaxDelay: "60s", RestartLimit: "5", RestartResetAfter: "2m",
 		},
 	}
 	var out bytes.Buffer
@@ -112,7 +114,8 @@ func TestInfoSavedSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := out.String()
-	for _, s := range []string{"\"第一行\\n第二行\"", "3758096488 (0xE0000068)", "D:\\tools\\old.exe", "on-failure", "5000ms"} {
+	for _, s := range []string{"\"第一行\\n第二行\"", "3758096488 (0xE0000068)", "D:\\tools\\old.exe", "on-failure", "5000ms",
+		"最大延迟    60s", "重启上限    5 次", "稳定时长    2m"} {
 		if !strings.Contains(text, s) {
 			t.Errorf("missing %q in %q", s, text)
 		}
@@ -134,6 +137,7 @@ func TestInfoSavedSettings(t *testing.T) {
 	if got.Description != task.Config.Description || !got.Autostart || !slices.Equal(got.Arguments, args) ||
 		got.WorkingDirectory != task.Config.WorkingDirectory || got.Stdin != task.Config.Stdin ||
 		got.Stdout != task.Config.Stdout || got.Stderr != task.Config.Stderr || got.Restart != "on-failure" ||
+		got.RestartMaxDelay != "60s" || got.RestartLimit != 5 || got.RestartResetAfter != "2m" ||
 		got.RestartDelay != "5000ms" || got.LastRun == nil || *got.LastRun != "2026-12-25T09:30:00" ||
 		got.LastResult == nil || *got.LastResult != code {
 		t.Fatalf("unexpected info: %s", out.String())
@@ -179,12 +183,13 @@ func TestStatusWithoutSnapshot(t *testing.T) {
 
 func TestInfoAndStatusRuntime(t *testing.T) {
 	task := scheduler.Task{Name: fmt.Sprintf("%s-%d", t.Name(), os.Getpid()), State: "Running"}
+	task.Config.RestartLimit = "5"
 	p := instance.Publish(task.Name, task.Config)
 	if p == nil {
 		t.Fatal("could not publish test instance")
 	}
 	defer p.Close()
-	p.Started(1234)
+	p.Started(1234, time.Now(), 0)
 	task.Config.Arguments = []string{"private-argument"}
 	task.Config.Environment = []config.EnvVar{{Name: "PRIVATE_ENV", Value: "private-value"}}
 	for _, phase := range []string{instance.Running, instance.Handoff, instance.Waiting} {
@@ -192,8 +197,7 @@ func TestInfoAndStatusRuntime(t *testing.T) {
 		case instance.Handoff:
 			p.HandedOff()
 		case instance.Waiting:
-			ended := time.Now()
-			p.WaitingUntil(ended, ended.Add(time.Minute))
+			p.WaitingUntil(time.Now(), 5*time.Second, 0)
 		}
 		for _, print := range []func(io.Writer, scheduler.Task, bool) error{status, info} {
 			var out bytes.Buffer
@@ -207,6 +211,7 @@ func TestInfoAndStatusRuntime(t *testing.T) {
 			d := got.Runtime
 			if d == nil || got.State != "Running" || d.Phase != phase || d.SupervisorPID != uint32(os.Getpid()) ||
 				d.ConfigState != instance.ConfigPending || !slices.Equal(d.ChangedKeys, []string{"arguments", "env"}) ||
+				d.ConsecutiveText() != "0 / 5 次" || (d.RestartDelay == "5s") != (phase == instance.Waiting) ||
 				(d.ProcessPID != nil) != (phase == instance.Running) || (d.NextRestartAt != nil) != (phase == instance.Waiting) {
 				t.Fatalf("%s: %s", phase, out.String())
 			}
@@ -216,6 +221,8 @@ func TestInfoAndStatusRuntime(t *testing.T) {
 			}
 			text := out.String()
 			if !strings.Contains(text, d.PhaseText()) || !strings.Contains(text, d.BuildText()) ||
+				!strings.Contains(text, "连续重启") || !strings.Contains(text, "0 / 5 次") ||
+				strings.Contains(text, "本次延迟") != (phase == instance.Waiting) ||
 				!strings.Contains(text, "待重启（启动参数、环境变量）") ||
 				strings.Contains(text, "目标进程") != (phase == instance.Running) ||
 				strings.Contains(text, "上轮时长") != (phase == instance.Waiting) ||
@@ -223,6 +230,16 @@ func TestInfoAndStatusRuntime(t *testing.T) {
 				t.Errorf("%s: %s", phase, text)
 			}
 		}
+	}
+}
+
+func TestRuntimeTextLegacyRestart(t *testing.T) {
+	next := time.Now().Add(time.Minute)
+	d := &instance.Details{Phase: instance.Waiting, RestartCount: 7, NextRestartAt: &next}
+	text := runtimeText(scheduler.Task{}, d, "\t")
+	if !strings.Contains(text, "自动重启\t7 次") || !strings.Contains(text, "下次重启") ||
+		strings.Contains(text, "连续重启") || strings.Contains(text, "本次延迟") {
+		t.Fatal(text)
 	}
 }
 

@@ -24,14 +24,19 @@ func TestGet(t *testing.T) {
 	c.Arguments = []string{"", "two words", "--help", "中文"}
 	check("arguments", `"" "two words" --help 中文`+"\n")
 	check("restart", "never\n")
+	check("restart-max-delay", "\n")
+	check("restart-limit", "0\n")
+	check("restart-reset-after", "1m\n")
 	check("description", "\n")
 	c.Description = "本地服务"
 	c.Autostart = true
 	c.WorkingDirectory = "D:\\work dir"
 	c.Stdin, c.Stdout, c.Stderr = "D:\\in", "D:\\out", "D:\\err"
 	c.Restart, c.RestartDelay = "on-failure", "1500ms"
+	c.RestartMaxDelay, c.RestartLimit, c.RestartResetAfter = "30s", "3", "90s"
 	check("", "description\t本地服务\nautostart\ttrue\nworking-directory\tD:\\work dir\n"+
-		"stdin\tD:\\in\nstdout\tD:\\out\nstderr\tD:\\err\nrestart\ton-failure\nrestart-delay\t1500ms\n")
+		"stdin\tD:\\in\nstdout\tD:\\out\nstderr\tD:\\err\nrestart\ton-failure\nrestart-delay\t1500ms\n"+
+		"restart-max-delay\t30s\nrestart-limit\t3\nrestart-reset-after\t90s\n")
 	check("restart-delay", "1500ms\n")
 
 	c = config.Config{Executable: c.Executable, Description: "一\n二\t三", Restart: "never", RestartDelay: "1s"}

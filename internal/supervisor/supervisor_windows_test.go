@@ -121,7 +121,7 @@ func once(t *testing.T, c config.Config, want uint32) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, f := runOnce(c, env, discardEvents(), nil)
+	code, f := runOnce(c, env, discardEvents(), &attempt{})
 	if f != nil {
 		t.Fatalf("%s failed: %v", f.stage, f.err)
 	}
@@ -261,12 +261,76 @@ func TestRetry(t *testing.T) {
 	c := helper(t, dir, "retry")
 	c.Stdout = filepath.Join(dir, "out")
 	c.Restart, c.RestartDelay = "on-failure", "30ms"
+	c.RestartLimit = "1"
 	start := time.Now()
 	if code := run(c, discardEvents(), nil, allowRetry); code != 0 || time.Since(start) < 30*time.Millisecond {
 		t.Fatalf("retry exit %d after %s", code, time.Since(start))
 	}
 	if got := read(t, c.Stdout); got != "roundround" {
 		t.Fatalf("unexpected attempts %q", got)
+	}
+}
+
+func TestConsecutiveRetryDelay(t *testing.T) {
+	c := config.Config{RestartDelay: "5s", RestartMaxDelay: "12s", RestartLimit: "3", RestartResetAfter: "1m"}
+	start := time.Now()
+	a := attempt{started: start}
+	for i, expected := range []time.Duration{5 * time.Second, 10 * time.Second, 12 * time.Second, 0} {
+		a.consecutive = uint64(i)
+		delay, ok := a.nextDelay(c, start.Add(time.Minute-time.Nanosecond))
+		if ok != (i < 3) || delay != expected {
+			t.Fatalf("after %d automatic launches: delay %v, allowed %t", i, delay, ok)
+		}
+	}
+	// The last permitted launch can still recover its full retry budget.
+	if delay, ok := a.nextDelay(c, start.Add(time.Minute)); !ok || delay != 5*time.Second || a.consecutive != 0 {
+		t.Fatalf("stable attempt did not reset: delay %v, allowed %t, count %d", delay, ok, a.consecutive)
+	}
+	c.RestartLimit, c.RestartMaxDelay = "", ""
+	a.consecutive = 100
+	if delay, ok := a.nextDelay(c, start.Add(time.Second)); !ok || delay != 5*time.Second {
+		t.Fatalf("default unlimited fixed delay: %v, allowed %t", delay, ok)
+	}
+}
+
+func TestRetryLimit(t *testing.T) {
+	for _, tc := range []struct {
+		policy, action string
+		code           uint32
+	}{
+		{"always", "streams", 0},
+		{"on-failure", "handoff", 23},
+	} {
+		t.Run(tc.policy, func(t *testing.T) {
+			c := helper(t, t.TempDir(), tc.action, "1ms")
+			c.Restart, c.RestartDelay, c.RestartLimit = tc.policy, "10ms", "1"
+			c.RestartResetAfter = "1h"
+			var retries, exhausted int
+			log := &events{write: func(id uint32, msg string) error {
+				switch id {
+				case eventlog.Restart:
+					if !strings.Contains(msg, "10ms") || !strings.Contains(msg, "已连续重启 0 次") {
+						t.Error(msg)
+					}
+				case eventlog.RestartLimit:
+					exhausted++
+					if !strings.Contains(msg, "上限 1 次") || !strings.Contains(msg, fmt.Sprintf("退出码 %d", tc.code)) {
+						t.Error(msg)
+					}
+				}
+				return windows.ERROR_ACCESS_DENIED
+			}}
+			code := run(c, log, nil, func() error {
+				retries++
+				if retries > 1 {
+					return windows.ERROR_TIMEOUT
+				}
+				return nil
+			})
+			if code != tc.code || retries != 1 || exhausted != 1 {
+				t.Errorf("exit %d, retries %d, exhausted events %d", code, retries, exhausted)
+			}
+		})
 	}
 }
 

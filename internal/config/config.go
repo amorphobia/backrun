@@ -23,6 +23,9 @@ type Config struct {
 	Environment           []EnvVar
 	Stdin, Stdout, Stderr string
 	Restart, RestartDelay string
+	RestartMaxDelay       string
+	RestartLimit          string
+	RestartResetAfter     string
 }
 
 func ValidateName(name string) error {
@@ -87,6 +90,46 @@ func (c Config) Delay() time.Duration {
 	return d
 }
 
+// MaxDelay returns zero when automatic restarts use a fixed delay.
+func (c Config) MaxDelay() time.Duration {
+	if c.RestartMaxDelay == "" {
+		return 0
+	}
+	d, _ := time.ParseDuration(c.RestartMaxDelay)
+	return d
+}
+
+// Limit counts consecutive automatic restarts, excluding the initial launch.
+// Zero allows unlimited retries.
+func (c Config) Limit() uint64 {
+	if c.RestartLimit == "" {
+		return 0
+	}
+	n, _ := strconv.ParseUint(c.RestartLimit, 10, 64)
+	return n
+}
+
+func (c Config) ResetAfter() time.Duration {
+	if c.RestartResetAfter == "" {
+		return time.Minute
+	}
+	d, _ := time.ParseDuration(c.RestartResetAfter)
+	return d
+}
+
+// RetryDelay takes the number of consecutive retries already started.
+// Compare before multiplying so even a very long sequence cannot overflow.
+func (c Config) RetryDelay(consecutive uint64) time.Duration {
+	delay, ceiling := c.Delay(), c.MaxDelay()
+	if ceiling <= 0 || delay <= 0 {
+		return delay
+	}
+	if delay > ceiling>>consecutive {
+		return ceiling
+	}
+	return delay << consecutive
+}
+
 // ValidateArguments checks the target's argument list without requiring an executable.
 func ValidateArguments(args []string) error {
 	for _, arg := range args {
@@ -115,13 +158,25 @@ func (c Config) Validate() error {
 	if err := validateEnvironment(c.Environment); err != nil {
 		return err
 	}
-	return c.validateSettings()
-}
-
-func (c Config) validateSettings() error {
 	if !validText(c.Description) {
 		return errors.New("说明含有 XML 不支持的字符")
 	}
+	return c.ValidateRestart()
+}
+
+// ValidateRestart checks a complete restart policy independently of the target.
+func (c Config) ValidateRestart() error {
+	if err := c.validateRestartFields(); err != nil {
+		return err
+	}
+	// Check the pair only after all options have been applied, in any order.
+	if c.RestartMaxDelay != "" && c.MaxDelay() < c.Delay() {
+		return errors.New("restart-max-delay 不能小于 restart-delay")
+	}
+	return nil
+}
+
+func (c Config) validateRestartFields() error {
 	switch c.Policy() {
 	case "never", "on-failure", "always":
 	default:
@@ -129,6 +184,17 @@ func (c Config) validateSettings() error {
 	}
 	if c.Delay() <= 0 {
 		return errors.New("restart-delay 需要正时长，如 5s")
+	}
+	if c.RestartMaxDelay != "" && c.MaxDelay() <= 0 {
+		return errors.New("restart-max-delay 需要正时长，如 1m")
+	}
+	if c.RestartLimit != "" {
+		if _, err := strconv.ParseUint(c.RestartLimit, 10, 64); err != nil {
+			return errors.New("restart-limit 需要非负整数，0 表示不限制")
+		}
+	}
+	if c.ResetAfter() <= 0 {
+		return errors.New("restart-reset-after 需要正时长，如 1m")
 	}
 	return nil
 }
@@ -157,6 +223,9 @@ func (c Config) Settings() []Setting {
 		streamSetting("stderr", c.Stderr),
 		{"restart", c.Policy(), c.Policy() == defaults.Policy()},
 		{"restart-delay", cmp.Or(c.RestartDelay, defaults.Delay().String()), c.Delay() == defaults.Delay()},
+		{"restart-max-delay", c.RestartMaxDelay, c.RestartMaxDelay == ""},
+		{"restart-limit", cmp.Or(c.RestartLimit, "0"), c.Limit() == 0},
+		{"restart-reset-after", cmp.Or(c.RestartResetAfter, "1m"), c.ResetAfter() == defaults.ResetAfter()},
 	}
 }
 
@@ -181,6 +250,9 @@ func (c Config) With(key string, value *string) (Config, error) {
 	}
 	switch key {
 	case "description":
+		if !validText(s) {
+			return c, errors.New("说明含有 XML 不支持的字符")
+		}
 		c.Description = s
 	case "autostart":
 		if value != nil && s != "true" && s != "false" {
@@ -203,17 +275,18 @@ func (c Config) With(key string, value *string) (Config, error) {
 			"stdin": &c.Stdin, "stdout": &c.Stdout, "stderr": &c.Stderr,
 		}
 		*target[key] = s
-	case "restart", "restart-delay":
+	case "restart", "restart-delay", "restart-max-delay", "restart-limit", "restart-reset-after":
 		if value != nil && s == "" {
 			return c, fmt.Errorf("%s 不能为空，恢复默认值请使用 reset", key)
 		}
-		if key == "restart" {
-			c.Restart = s
-		} else {
-			c.RestartDelay = s
+		target := map[string]*string{
+			"restart": &c.Restart, "restart-delay": &c.RestartDelay, "restart-max-delay": &c.RestartMaxDelay,
+			"restart-limit": &c.RestartLimit, "restart-reset-after": &c.RestartResetAfter,
 		}
+		*target[key] = s
+		return c, c.validateRestartFields()
 	default:
 		return c, fmt.Errorf("未知配置项 %q，请查看 backrun help set", key)
 	}
-	return c, c.validateSettings()
+	return c, nil
 }

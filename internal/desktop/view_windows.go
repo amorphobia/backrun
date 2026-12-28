@@ -288,11 +288,18 @@ func instanceOverview(c *ui.Context, d *instance.Details) {
 		start = "上轮启动"
 	}
 	property(c, start, d.StartedAt.Local().Format(time.DateTime)+" · 运行 "+d.UptimeText())
-	retries := fmt.Sprintf("%d 次", d.RestartCount)
-	if d.NextRestartAt != nil {
-		retries += " · 下次重启 " + d.NextRestartAt.Local().Format(time.DateTime)
+	retries := fmt.Sprintf("累计 %d 次", d.RestartCount)
+	if consecutive := d.ConsecutiveText(); consecutive != "" {
+		retries += " · 连续 " + consecutive
 	}
 	property(c, "自动重启", retries)
+	if d.NextRestartAt != nil {
+		next := d.NextRestartAt.Local().Format(time.DateTime)
+		if d.RestartDelay != "" {
+			next += " · 本次延迟 " + d.RestartDelay
+		}
+		property(c, "下次重启", next)
+	}
 	property(c, "当前监管器", fmt.Sprintf("PID %d · %s", d.SupervisorPID, d.BuildText()))
 	if d.VersionState == instance.VersionDifferent {
 		property(c, "本地版本", instance.CurrentBuildText()+" · 与监管器版本不同")
@@ -312,11 +319,7 @@ func overview(c *ui.Context, task scheduler.Task, details *instance.Details) {
 		auto = "开启"
 	}
 	property(c, "登录自启", auto)
-	policy := "从不"
-	if cfg.Policy() != "never" {
-		policy = map[string]string{"on-failure": "失败时", "always": "始终"}[cfg.Policy()] + "，延迟 " + cfg.Delay().String()
-	}
-	property(c, "重启策略", policy)
+	property(c, "重启策略", restartSummary(cfg))
 	ui.Divider(c)
 	property(c, "上次运行", cmp.Or(task.LastRun, "未知"))
 	result := "未知"

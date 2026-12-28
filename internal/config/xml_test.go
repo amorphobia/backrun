@@ -13,6 +13,7 @@ func TestXMLRoundTrip(t *testing.T) {
 		Arguments:        []string{"", " ", "a b", "  前后  ", "引号\"'", "end\\", "a b\\", "&", "<", "]]>", "\t\n\r\n", "中文", ""},
 		WorkingDirectory: `D:\work`, Stdin: `D:\in`, Stdout: `D:\out`, Stderr: `D:\err`,
 		Restart: "on-failure", RestartDelay: "3s",
+		RestartMaxDelay: "1m", RestartLimit: "3", RestartResetAfter: "120s",
 	}
 	data, err := Encode(c)
 	if err != nil {
@@ -37,6 +38,11 @@ func TestXMLDefaults(t *testing.T) {
 	got, err := Decode(data)
 	if err != nil || !reflect.DeepEqual(got, c) {
 		t.Fatalf("default config %#v, error %v", got, err)
+	}
+	c.Restart, c.RestartDelay = "always", "5s"
+	data, err = Encode(c)
+	if err != nil || !strings.Contains(data, "<Restart><Policy>always</Policy><Delay>5s</Delay></Restart>") {
+		t.Fatalf("legacy restart config changed: %q, %v", data, err)
 	}
 	c.RestartDelay = "0s"
 	if _, err := Encode(c); err == nil {
@@ -83,6 +89,12 @@ func TestXMLRejectsUnknownOrCorruptData(t *testing.T) {
 		"bad executable":        strings.Replace(good, `C:\a.exe`, "relative", 1),
 		"empty policy":          start + process + "<Restart><Policy/></Restart>" + end,
 		"unknown policy":        start + process + "<Restart><Policy>sometimes</Policy></Restart>" + end,
+		"small max delay":       start + process + "<Restart><MaxDelay>2s</MaxDelay></Restart>" + end,
+		"repeated limit":        start + process + "<Restart><Limit>3</Limit><Limit>4</Limit></Restart>" + end,
+		"misplaced limit":       start + process + "<Limit>3</Limit>" + end,
+		"negative limit":        start + process + "<Restart><Limit>-1</Limit></Restart>" + end,
+		"empty reset duration":  start + process + "<Restart><ResetAfter/></Restart>" + end,
+		"zero reset duration":   start + process + "<Restart><ResetAfter>0s</ResetAfter></Restart>" + end,
 		"directive":             "<!DOCTYPE Backrun>" + good,
 	} {
 		t.Run(name, func(t *testing.T) {

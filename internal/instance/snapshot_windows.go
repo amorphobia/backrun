@@ -33,8 +33,10 @@ func identity(name string) (*windows.SID, *uint16, error) {
 
 type snapshot struct {
 	Details
-	Created      int64  // Supervisor creation time distinguishes reused PIDs.
-	Fingerprints []byte `json:"configV1,omitempty"`
+	Created      int64         // Supervisor creation time distinguishes reused PIDs.
+	Fingerprints []byte        `json:"configV1,omitempty"`
+	MaxDelay     time.Duration `json:"cap,omitempty"`
+	ResetAfter   time.Duration `json:"stable,omitempty"`
 }
 
 type Publisher struct {
@@ -89,6 +91,8 @@ func Publish(name string, cfg config.Config) *Publisher {
 	p.data.Created = created(windows.CurrentProcess())
 	p.data.SupervisorPID = windows.GetCurrentProcessId()
 	p.data.Fingerprints = fingerprints(cfg)
+	p.data.MaxDelay, p.data.ResetAfter = cfg.MaxDelay(), cfg.ResetAfter()
+	p.data.RestartLimit = new(cfg.Limit())
 	return p
 }
 
@@ -100,7 +104,7 @@ func (p *Publisher) Close() {
 	}
 }
 
-func (p *Publisher) Started(pid uint32) {
+func (p *Publisher) Started(pid uint32, started time.Time, consecutive uint64) {
 	if p == nil {
 		return
 	}
@@ -109,7 +113,9 @@ func (p *Publisher) Started(pid uint32) {
 	}
 	p.data.Phase = Running
 	p.data.ProcessPID = &pid
-	p.data.StartedAt = time.Now()
+	p.data.StartedAt = started
+	p.data.ConsecutiveRestarts = &consecutive
+	p.data.RestartDelay = ""
 	p.data.UptimeSeconds = 0
 	p.data.NextRestartAt = nil
 	p.send()
@@ -123,12 +129,14 @@ func (p *Publisher) HandedOff() {
 	}
 }
 
-func (p *Publisher) WaitingUntil(ended, next time.Time) {
+func (p *Publisher) WaitingUntil(ended time.Time, delay time.Duration, consecutive uint64) {
 	if p != nil {
 		p.data.Phase = Waiting
 		p.data.ProcessPID = nil
 		p.data.UptimeSeconds = int64(ended.Sub(p.data.StartedAt) / time.Second)
-		p.data.NextRestartAt = &next
+		p.data.ConsecutiveRestarts = &consecutive
+		p.data.RestartDelay = delay.String()
+		p.data.NextRestartAt = new(ended.Add(delay))
 		p.send()
 	}
 }
@@ -165,7 +173,12 @@ func Read(name string, saved config.Config) *Details {
 		return nil
 	}
 	s.VersionState = s.compareVersion(currentBuild())
-	s.ChangedKeys = changes(s.Fingerprints, fingerprints(saved))
+	// 0.12 knew only fixed delay and unlimited restarts.
+	retry := retryConfig(config.Config{})
+	if s.RestartLimit != nil {
+		retry = retrySettings{s.MaxDelay, *s.RestartLimit, s.ResetAfter}
+	}
+	s.ChangedKeys = changes(s.Fingerprints, retry, saved)
 	switch {
 	case s.ChangedKeys == nil:
 		s.ConfigState = ConfigUnknown
@@ -240,7 +253,11 @@ func decode(page []byte) *snapshot {
 		return nil
 	}
 	if s.Phase != Waiting {
-		s.UptimeSeconds = max(0, int64(time.Since(s.StartedAt)/time.Second))
+		uptime := time.Since(s.StartedAt)
+		s.UptimeSeconds = max(0, int64(uptime/time.Second))
+		if s.ConsecutiveRestarts != nil && s.ResetAfter > 0 && uptime >= s.ResetAfter {
+			*s.ConsecutiveRestarts = 0
+		}
 	}
 	return &s
 }

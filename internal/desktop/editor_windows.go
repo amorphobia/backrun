@@ -50,6 +50,7 @@ type taskEditor struct {
 	original, draft    config.Config
 	args               *argumentEditor
 	rules              []*editorRule
+	backoff, limited   restartToggle
 	page               int
 }
 
@@ -57,6 +58,8 @@ func newTaskEditor(name string, cfg config.Config) *taskEditor {
 	e := &taskEditor{
 		originalName: name, name: name, fixedName: name != "",
 		original: cfg, draft: cfg, args: newArgumentEditor(slices.Clone(cfg.Arguments)),
+		backoff: newRestartToggle(cfg.RestartMaxDelay != "", "1m"),
+		limited: newRestartToggle(cfg.Limit() > 0, "5"),
 	}
 	for _, v := range cfg.Environment {
 		e.rules = append(e.rules, &editorRule{name: v.Name, action: envAction(v), value: v.Value})
@@ -72,6 +75,7 @@ func newImportEditor(name string, cfg config.Config) *taskEditor {
 
 func (e *taskEditor) dirty() bool {
 	if e.name != e.originalName || e.args.dirty() || !reflect.DeepEqual(e.draft, e.original) ||
+		e.backoff.enabled != (e.original.RestartMaxDelay != "") || e.limited.enabled != (e.original.Limit() > 0) ||
 		len(e.rules) != len(e.original.Environment) {
 		return true
 	}
@@ -108,6 +112,11 @@ func (e *taskEditor) result() (string, config.Config, error) {
 		cfg.Executable = d.Executable
 	}
 	cfg.Autostart = d.Autostart
+	if err := e.validateRestart(); err != nil {
+		return fail(pageRestart, err)
+	}
+	cfg.Restart, cfg.RestartDelay = d.Restart, d.RestartDelay
+	cfg.RestartMaxDelay, cfg.RestartLimit, cfg.RestartResetAfter = d.RestartMaxDelay, d.RestartLimit, d.RestartResetAfter
 	for _, opt := range []struct {
 		page       int
 		key, value string
@@ -115,8 +124,6 @@ func (e *taskEditor) result() (string, config.Config, error) {
 	}{
 		{pageBasic, "description", d.Description, nil},
 		{pageBasic, "working-directory", d.WorkingDirectory, &cfg.WorkingDirectory},
-		{pageRestart, "restart", d.Restart, nil},
-		{pageRestart, "restart-delay", d.RestartDelay, nil},
 		{pageStreams, "stdin", d.Stdin, &cfg.Stdin},
 		{pageStreams, "stdout", d.Stdout, &cfg.Stdout},
 		{pageStreams, "stderr", d.Stderr, &cfg.Stderr},
@@ -152,7 +159,11 @@ func (e *taskEditor) result() (string, config.Config, error) {
 
 func (e *taskEditor) view(c *ui.Context, w *mygo.Window) {
 	tabs(c, &e.page, "基本设置", "重启策略", "标准流", "环境变量")
-	ui.Scroll(c.Key(e.page)).Grow(1).FillWidth().Padding(16).Gap(11).Children(func() {
+	body := ui.Scroll(c.Key(e.page)).Grow(1).FillWidth().Padding(16).Gap(11)
+	if _, h := c.Size(); e.page == pageRestart && h < 410 {
+		body.Padding(10, 16).Gap(6)
+	}
+	body.Children(func() {
 		switch e.page {
 		case pageBasic:
 			e.basic(c, w)
@@ -193,25 +204,6 @@ func (e *taskEditor) basic(c *ui.Context, w *mygo.Window) {
 	editorPath(c, w, "工作目录", &e.draft.WorkingDirectory, "留空使用目标程序所在目录")
 	ui.Checkbox(c, &e.draft.Autostart, "登录时自动启动")
 	e.args.view(c)
-}
-
-func (e *taskEditor) restart(c *ui.Context) {
-	never := "never"
-	if e.original.Restart == "" {
-		never = "" // Preserve an omitted default after switching back.
-	}
-	editorField(c, "自动重启", func() {
-		ui.RadioGroup(c, func() {
-			ui.Radio(c, &e.draft.Restart, never, "从不")
-			ui.Radio(c, &e.draft.Restart, "on-failure", "失败时")
-			ui.Radio(c, &e.draft.Restart, "always", "始终")
-		}).Row().Gap(18).Label("自动重启")
-	})
-	editorField(c, "重启延迟", func() {
-		ui.TextInput(c, &e.draft.RestartDelay).Label("重启延迟").Placeholder("5s").Width(120)
-		ui.Text(c, "例如 500ms、10s 或 1m").TextColor(c.Theme().TextMuted)
-	})
-	editorHint(c, "延迟必须为正时长，留空使用默认的 5 秒。自动重启沿用本次启动时的配置。")
 }
 
 func (e *taskEditor) streams(c *ui.Context, w *mygo.Window) {

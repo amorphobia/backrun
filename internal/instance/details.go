@@ -26,22 +26,35 @@ const (
 )
 
 type Details struct {
-	Phase         string     `json:"phase"`
-	SupervisorPID uint32     `json:"supervisorPid"`
-	Version       string     `json:"version"`
-	Revision      string     `json:"revision"`
-	Modified      bool       `json:"modified"`
-	ProcessPID    *uint32    `json:"processPid"`
-	StartedAt     time.Time  `json:"startedAt"`
-	UptimeSeconds int64      `json:"uptimeSeconds"`
-	RestartCount  uint64     `json:"restartCount"`
-	NextRestartAt *time.Time `json:"nextRestartAt"`
+	Phase               string     `json:"phase"`
+	SupervisorPID       uint32     `json:"supervisorPid"`
+	Version             string     `json:"version"`
+	Revision            string     `json:"revision"`
+	Modified            bool       `json:"modified"`
+	ProcessPID          *uint32    `json:"processPid"`
+	StartedAt           time.Time  `json:"startedAt"`
+	UptimeSeconds       int64      `json:"uptimeSeconds"`
+	RestartCount        uint64     `json:"restartCount"`
+	NextRestartAt       *time.Time `json:"nextRestartAt"`
+	ConsecutiveRestarts *uint64    `json:"consecutiveRestarts,omitempty"`
+	RestartLimit        *uint64    `json:"restartLimit,omitempty"`
+	RestartDelay        string     `json:"restartDelay,omitempty"`
 
 	// These fields are computed by the reader against its own copy of
 	// the saved task and its own build, never taken from the supervisor.
-	ConfigState  string   `json:"configState"`
+	ConfigState  string   `json:"configState,omitempty"`
 	ChangedKeys  []string `json:"changedKeys"`
-	VersionState string   `json:"versionState"`
+	VersionState string   `json:"versionState,omitempty"`
+}
+
+func (d *Details) ConsecutiveText() string {
+	if d == nil || d.ConsecutiveRestarts == nil || d.RestartLimit == nil {
+		return ""
+	}
+	if *d.RestartLimit == 0 {
+		return fmt.Sprintf("%d 次", *d.ConsecutiveRestarts)
+	}
+	return fmt.Sprintf("%d / %d 次", *d.ConsecutiveRestarts, *d.RestartLimit)
 }
 
 func (d *Details) ConfigText() string {
@@ -56,6 +69,16 @@ func (d *Details) ConfigText() string {
 		for _, field := range processFields {
 			if slices.Contains(d.ChangedKeys, field.key) {
 				labels = append(labels, field.label)
+			}
+		}
+		for _, key := range d.ChangedKeys {
+			switch key {
+			case "restart-max-delay":
+				labels = append(labels, "最大重启延迟")
+			case "restart-limit":
+				labels = append(labels, "连续重启上限")
+			case "restart-reset-after":
+				labels = append(labels, "稳定运行时间")
 			}
 		}
 		if len(labels) != 0 {

@@ -95,6 +95,9 @@ func TestSetAndReset(t *testing.T) {
 		{"stderr", "NUL", `D:\err`},
 		{"restart", "never", "on-failure"},
 		{"restart-delay", "5s", "350ms"},
+		{"restart-max-delay", "", "1m"},
+		{"restart-limit", "0", "3"},
+		{"restart-reset-after", "1m", "45s"},
 	}
 	check := func(c Config, key, want string) {
 		t.Helper()
@@ -134,6 +137,7 @@ func TestSettingsExplicitDefaults(t *testing.T) {
 		"autostart": "false", "description": "", "working-directory": "c:\\BIN\\.",
 		"stdin": "NUL", "stdout": "nul", "stderr": "\\\\.\\NUL",
 		"restart": "never", "restart-delay": "5000ms",
+		"restart-limit": "0", "restart-reset-after": "60s",
 	} {
 		var err error
 		c, err = c.With(key, &value)
@@ -156,7 +160,10 @@ func TestInvalidValues(t *testing.T) {
 	for key, values := range map[string][]string{
 		"unknown": {"value"}, "autostart": {"", "1", "False", "yes"},
 		"restart": {"", "sometimes"}, "restart-delay": {"", "0s", "-1ms", "5", "NaN", "99999999999999h"},
-		"working-directory": {" ", "a?"}, "stdin": {""}, "stdout": {"x|y"}, "stderr": {"*.err"},
+		"restart-max-delay":   {"", "0", "-1s", "5", "99999999999999h"},
+		"restart-limit":       {"", "-1", "+1", "1.5", "1s", " 2", "1_000", "0x10", "18446744073709551616"},
+		"restart-reset-after": {"", "0s", "-1s", "10", "99999999999999h"},
+		"working-directory":   {" ", "a?"}, "stdin": {""}, "stdout": {"x|y"}, "stderr": {"*.err"},
 		"description": {"a\x00b", "\xff"},
 	} {
 		for _, value := range values {
@@ -182,6 +189,57 @@ func TestInvalidValues(t *testing.T) {
 	} {
 		if err := bad.Validate(); err == nil {
 			t.Errorf("accepted invalid saved config %#v", bad)
+		}
+	}
+}
+
+func TestRestartSettings(t *testing.T) {
+	c := Config{Executable: `C:\test.exe`}
+	if c.MaxDelay() != 0 || c.Limit() != 0 || c.ResetAfter() != time.Minute {
+		t.Fatalf("unexpected defaults: %v, %d, %v", c.MaxDelay(), c.Limit(), c.ResetAfter())
+	}
+	// A cap below the default delay can precede the initial delay in add.
+	value := "2s"
+	c, err := c.With("restart-max-delay", &value)
+	if err != nil || c.Validate() == nil || c.ValidateRestart() == nil {
+		t.Fatalf("cross-field validation at wrong stage: %v", err)
+	}
+	c.RestartDelay = "2000ms"
+	c.RestartLimit = "18446744073709551615"
+	c.RestartResetAfter = "1250ms"
+	if err := c.Validate(); err != nil || c.MaxDelay() != 2*time.Second || c.Limit() != ^uint64(0) || c.ResetAfter() != 1250*time.Millisecond {
+		t.Fatalf("valid settings rejected or changed: %v", err)
+	}
+	c.Executable = ""
+	if err := c.ValidateRestart(); err != nil {
+		t.Fatalf("valid restart settings require no executable: %v", err)
+	}
+}
+
+func TestRetryDelay(t *testing.T) {
+	for _, tc := range []struct {
+		initial, ceiling string
+		count            uint64
+		want             time.Duration
+	}{
+		{"", "", ^uint64(0), 5 * time.Second},
+		{"", "1m", 0, 5 * time.Second},
+		{"", "1m", 1, 10 * time.Second},
+		{"", "1m", 3, 40 * time.Second},
+		{"", "1m", 4, time.Minute},
+		{"", "1m", ^uint64(0), time.Minute},
+		{"1ns", "3ns", 1, 2 * time.Nanosecond},
+		{"1ns", "3ns", 2, 3 * time.Nanosecond},
+		{"1ns", "9223372036854775807ns", 62, 1 << 62},
+		{"1ns", "9223372036854775807ns", 63, 1<<63 - 1},
+		{"9223372036854775806ns", "9223372036854775807ns", 1, 1<<63 - 1},
+	} {
+		c := Config{RestartDelay: tc.initial, RestartMaxDelay: tc.ceiling}
+		if err := c.ValidateRestart(); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.RetryDelay(tc.count); got != tc.want {
+			t.Errorf("initial %q, ceiling %q, consecutive %d: got %s, want %s", tc.initial, tc.ceiling, tc.count, got, tc.want)
 		}
 	}
 }

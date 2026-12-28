@@ -2,6 +2,14 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-28 0.13 自动重启策略
+
+- 基于 `efc46df` 执行 `go generate .` 并构建。CLI 和 Windows 文件版本均为 `0.13.0`，测试程序为 12,396,032 字节，SHA-256 为 `54371ded810cef1fddc54009766508c4db525f810cdd67829ca3508c749978d1`。
+- 全量 Go 测试、`go vet ./...`、`go vet ./assets/generate.go` 以及 config、instance、supervisor、cli、desktop 的竞态检测通过。MyGo 离线测试覆盖两种窗口样式、选项切换、间隔预览和校验。检查了窄窗口布局。
+- [T02](scripts/Test-Terminal.ps1) 核对 19 个子命令的帮助。Windows PowerShell 5.1、PowerShell 7 和 CMD 直调帮助和缺参 `add` 均分别返回 0 和 2。Windows PowerShell 5.1 的错误流重定向和合并输出仍含 Shell 格式，与原始文本有差异。
+- 普通账户下的 [T08、T13、T14、T16、T20、T22、T23、T24](integration/Test-Windows.ps1) 通过。T24 核对 XML 往返、2 秒、4 秒、5 秒的等待与实际启动时间。首次启动后只重试 3 次，记录一次错误事件 105，保留退出码 23。另一个任务稳定运行 4 秒后，连续次数清零，累计次数保留，恢复初始延迟。修改三项配置仅显示待重启的键名，手动停止能打断等待。
+- 用 0.12.0 和 0.13.0 分别启动未配置新选项的临时任务，再交叉查询。两版读到的监管器和首进程 PID 一致，配置均为 `applied`。新版查询旧监管器时省略连续次数。临时任务已清理。未在 Windows Server 上实测。
+
 ## 2026-12-28 0.12 配置生效状态、监管器版本差异与启动命令编辑
 
 - 基于 `62bff7b` 生成资源并构建。CLI 及 Windows 文件版本均为 `0.12.0`。测试程序为 12,370,944 字节，SHA-256 为 `97a43854466ab1a529aebe7b70580a94ecd947fa61892cb7ad1ad6d69521cd85`。

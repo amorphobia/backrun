@@ -14,10 +14,11 @@ import (
 const source = "Backrun"
 
 const (
-	Config  = 101
-	Process = 102
-	Job     = 103
-	Stream  = 104
+	Config       = 101
+	Process      = 102
+	Job          = 103
+	Stream       = 104
+	RestartLimit = 105
 
 	Exit    = 201
 	Restart = 202

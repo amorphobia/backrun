@@ -31,15 +31,18 @@ const (
 )
 
 const settings = `配置项
-  executable         目标程序路径，必填，不能重置
-  arguments          目标程序启动参数，默认无参数
-  description        任务说明，默认空
-  autostart          true / false，默认 false
-  working-directory  默认使用目标程序所在目录
-  stdin              输入文件，默认 NUL
-  stdout、stderr     分别追加到指定文件，默认各自写入 NUL
-  restart            never（默认）、on-failure、always
-  restart-delay      正时长，例如 500ms 或 5s，默认 5s`
+  executable           目标程序路径，必填，不能重置
+  arguments            目标程序启动参数，默认无参数
+  description          任务说明，默认空
+  autostart            true / false，默认 false
+  working-directory    默认使用目标程序所在目录
+  stdin                输入文件，默认 NUL
+  stdout、stderr       分别追加到指定文件，默认各自写入 NUL
+  restart              never（默认）、on-failure、always
+  restart-delay        初始延迟，正时长，例如 500ms 或 5s，默认 5s
+  restart-max-delay    设置后延迟逐次翻倍至此上限，不能小于初始延迟，默认留空使用固定延迟
+  restart-limit        连续自动重启次数上限，不含首次启动，默认 0 表示不限
+  restart-reset-after  进程树稳定运行指定时长后重置连续次数和延迟，默认 1m`
 
 type commandHelp struct {
 	name, usage, summary, detail, example string
@@ -69,6 +72,7 @@ var commands = []commandHelp{
 		detail: `任务名在前，程序路径在后。选项可放在两者之前、之间或之后。
 环境选项可以重复，但变量名不能重复（忽略大小写）。其他配置项只能指定一次。
 选项值可用空格或等号分隔，如 --restart=always。相对路径按调用目录解析。
+连续重启次数用尽且仍需重启时，监管器记录错误并停止。always 下正常退出也计入重启。
 任务名以 - 开头时，在名称前加 --。程序路径和选项之后的 -- 用于分隔目标参数。
 启动参数和环境变量规则以明文保存，请勿放入凭据。注册后不会立即启动程序。`,
 		options: []option{
@@ -79,12 +83,16 @@ var commands = []commandHelp{
 			{"-o", "--stdout", "<file>", "追加标准输出，默认 NUL"},
 			{"-e", "--stderr", "<file>", "追加标准错误，默认 NUL"},
 			{"-r", "--restart", "<policy>", "never（默认）、on-failure、always"},
-			{"-t", "--restart-delay", "<duration>", "正时长，例如 500ms 或 5s，默认 5s"},
+			{"-t", "--restart-delay", "<duration>", "初始延迟，例如 500ms 或 5s，默认 5s"},
+			{"-m", "--restart-max-delay", "<duration>", "延迟逐次翻倍至此上限，不能小于初始延迟，默认固定延迟"},
+			{"-n", "--restart-limit", "<count>", "连续自动重启次数上限，不含首次启动，默认 0 表示不限"},
+			{"-s", "--restart-reset-after", "<duration>", "进程树稳定运行多久后重置连续次数和延迟，默认 1m"},
 			{"-E", "--env", "NAME=VALUE", "设置字面值，NAME= 表示空值"},
 			{"-X", "--env-expand", "NAME=VALUE", "对继承环境中的 %变量名% 展开一次"},
 			{"-U", "--unset-env", "NAME", "对目标程序屏蔽指定变量"},
 		},
-		example: `add 本地服务 D:\Tools\worker.exe -a -r on-failure -E MODE=prod -- --config "D:\Config A\app.toml"`,
+		example: `add 本地服务 D:\Tools\worker.exe -a -r on-failure -E MODE=prod -- --config "D:\Config A\app.toml"
+  backrun add 同步任务 D:\Tools\sync.exe -r always -t 5s -m 1m -n 5 -s 2m`,
 	},
 	{
 		name: "list", usage: "[-j | --json]", summary: "列出当前用户的 Backrun 任务",
@@ -96,6 +104,7 @@ var commands = []commandHelp{
 		detail: `显示已保存的配置（含默认值）、调度器状态、当前实例详情、上次运行结果和注册路径。
 文本和 JSON 均完整显示启动参数及任务环境变量的操作、名称和原值，分享前请检查敏感信息。
 expand 保留未展开的模板。unset 没有值，JSON 中的 value 为 null。
+重启策略显示已保存的配置。当前实例单独显示连续重启次数及等待中的实际延迟。
 配置状态列出待重启的配置项名称。运行中的监管器与当前程序版本不同会单独提示。
 无法读取实例详情时显示未知。` + jsonPlacement,
 		example: "info 本地服务\n  backrun info 本地服务 -j",
@@ -105,7 +114,8 @@ expand 保留未展开的模板。unset 没有值，JSON 中的 value 为 null�
 		name: "status", usage: namedJSONUsage, summary: "查看任务状态、当前实例和上次运行结果",
 		detail: `显示调度器状态、登录自启、上次运行时间和结果。
 Running 包括首进程运行、后继进程运行和等待自动重启。
-实例详情包括当前阶段、监管器版本、进程 ID、运行时长和自动重启次数。
+实例详情包括当前阶段、监管器版本、进程 ID、运行时长和累计自动重启次数。
+0.13 起的监管器还显示连续重启次数和上限，等待时显示本次延迟和下次重启时间。
 配置状态列出待重启的配置项名称，不显示启动参数、环境变量名或值。
 运行中的监管器与当前程序版本不同会单独提示。无法比较时配置状态显示未知。` + jsonPlacement,
 		example: "status 本地服务\n  backrun status 本地服务 -j\n  backrun status --json -- -worker",
@@ -137,7 +147,7 @@ Running 包括首进程运行、后继进程运行和等待自动重启。
 	},
 	{
 		name: "restart", usage: "<name>", summary: "停止旧实例并按最新配置启动",
-		detail:  "等待旧实例停止，超时则取消启动。任务已停止时直接请求启动。",
+		detail:  "等待旧实例停止，超时则取消启动。任务已停止时直接请求启动。新实例的重启次数和延迟重新计算。",
 		example: "restart 本地服务",
 	},
 	{
@@ -146,6 +156,7 @@ Running 包括首进程运行、后继进程运行和等待自动重启。
 指定普通配置项时输出已保存的值或默认值。运行中的监管器可能仍使用旧配置。
 get <name> executable 输出目标程序的绝对路径。
 get <name> arguments 按 Windows 命令行规则输出参数，无参数时输出空行。
+get <name> restart-max-delay 未设置时输出空行，表示固定延迟。
 get <name> env 仅列出变量名和操作（set、expand、unset）。
 get <name> env NAME 显示未展开的原值。已屏蔽或未配置时返回错误。
 
@@ -157,6 +168,7 @@ get <name> env NAME 显示未展开的原值。已屏蔽或未配置时返回错
 		detail: `相对路径按调用目录解析。进程、环境和重启配置在下次启动监管器时生效。
 set <name> executable <path> 更换目标程序，保留参数和显式指定的工作目录。
 set <name> arguments -- [<parameters...>] 整组替换启动参数，-- 后无参数时清空。
+连续重启次数用尽且仍需重启时，监管器记录错误并停止。always 下正常退出也计入重启。
 启动参数和环境变量以明文保存，请勿放入凭据。一次可更新一个变量，名称忽略大小写。
   env NAME=VALUE         设置字面值，NAME= 表示空值
   env-expand NAME=VALUE  从原始继承环境展开一次 %变量名%，未定义的引用保留原文
@@ -166,6 +178,8 @@ set <name> arguments -- [<parameters...>] 整组替换启动参数，-- 后无�
 		example: `set 本地服务 executable D:\Tools\worker.exe
   backrun set 本地服务 arguments -- --config "D:\Config A\app.toml"
   backrun set 本地服务 restart on-failure
+  backrun set 本地服务 restart-max-delay 1m
+  backrun set 本地服务 restart-limit 5
   backrun set 本地服务 env MODE=prod
   backrun set 本地服务 env-expand 'PATH=D:\Tools\bin;%PATH%'
   backrun set 本地服务 unset-env HTTP_PROXY`,
@@ -174,6 +188,7 @@ set <name> arguments -- [<parameters...>] 整组替换启动参数，-- 后无�
 		name: "reset", usage: "<name> <key> [<variable>]", summary: "重置配置项或环境变量规则",
 		detail: `重置标准流只解除重定向，保留用户文件。需要立即应用时请执行 restart。
 reset <name> arguments 清空全部启动参数。
+reset <name> restart-max-delay 恢复固定延迟。reset <name> restart-limit 取消重启次数限制。
 reset <name> env NAME 撤销指定变量的规则，恢复继承。
 reset <name> env 撤销此任务的全部环境变量规则。
 

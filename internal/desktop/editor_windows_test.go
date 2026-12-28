@@ -16,6 +16,7 @@ func TestTaskEditorSnapshot(t *testing.T) {
 		Executable: "D:/My Apps/example.exe", WorkingDirectory: "D:\\Jobs\\", Autostart: true,
 		Arguments:   []string{"", "a b", "first\r\nsecond", "a\"b", "end\\"},
 		Description: "第一行\r\n第二行", Restart: "on-failure", RestartDelay: "5000ms",
+		RestartMaxDelay: "1m", RestartLimit: "5", RestartResetAfter: "2m",
 		Stdin: "D:/in", Stdout: "D:\\out", Stderr: "D:\\out",
 		Environment: []config.EnvVar{
 			{Name: "MASK", Unset: true}, {Name: "EMPTY"},
@@ -77,6 +78,8 @@ func TestTaskEditorCreateAndValidate(t *testing.T) {
 		{"name", pageBasic, func(e *taskEditor) { e.name = " bad" }},
 		{"exe", pageBasic, func(e *taskEditor) { e.draft.Executable = "" }},
 		{"delay", pageRestart, func(e *taskEditor) { e.draft.RestartDelay = "0s" }},
+		{"maxDelay", pageRestart, func(e *taskEditor) { e.draft.RestartMaxDelay = "100ms" }},
+		{"resetAfter", pageRestart, func(e *taskEditor) { e.draft.RestartResetAfter = "-1m" }},
 		{"stream", pageStreams, func(e *taskEditor) { e.draft.Stdout = "out*" }},
 		{"duplicate", pageEnvironment, func(e *taskEditor) {
 			e.rules = []*editorRule{{name: "Path", value: "private"}, {name: "PATH", action: "屏蔽"}}

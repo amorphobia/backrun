@@ -27,18 +27,21 @@ type taskStatus struct {
 
 type taskInfo struct {
 	taskStatus
-	Description      string       `json:"description"`
-	Executable       string       `json:"executable"`
-	Arguments        []string     `json:"arguments"`
-	WorkingDirectory string       `json:"workingDirectory"`
-	Environment      []envDetails `json:"environment"`
-	Stdin            string       `json:"stdin"`
-	Stdout           string       `json:"stdout"`
-	Stderr           string       `json:"stderr"`
-	Restart          string       `json:"restart"`
-	RestartDelay     string       `json:"restartDelay"`
-	Supervisor       string       `json:"supervisor"`
-	TaskPath         string       `json:"taskPath"`
+	Description       string       `json:"description"`
+	Executable        string       `json:"executable"`
+	Arguments         []string     `json:"arguments"`
+	WorkingDirectory  string       `json:"workingDirectory"`
+	Environment       []envDetails `json:"environment"`
+	Stdin             string       `json:"stdin"`
+	Stdout            string       `json:"stdout"`
+	Stderr            string       `json:"stderr"`
+	Restart           string       `json:"restart"`
+	RestartDelay      string       `json:"restartDelay"`
+	RestartMaxDelay   string       `json:"restartMaxDelay"`
+	RestartLimit      uint64       `json:"restartLimit"`
+	RestartResetAfter string       `json:"restartResetAfter"`
+	Supervisor        string       `json:"supervisor"`
+	TaskPath          string       `json:"taskPath"`
 }
 
 func describeStatus(t scheduler.Task) taskStatus {
@@ -91,6 +94,12 @@ func runtimeText(t scheduler.Task, d *instance.Details, sep string) string {
 	row(round+"启动", d.StartedAt.Local().Format(time.DateTime))
 	row(round+"时长", d.UptimeText())
 	row("自动重启", fmt.Sprintf("%d 次", d.RestartCount))
+	if consecutive := d.ConsecutiveText(); consecutive != "" {
+		row("连续重启", consecutive)
+	}
+	if d.Phase == instance.Waiting && d.RestartDelay != "" {
+		row("本次延迟", singleLine(d.RestartDelay))
+	}
 	if d.NextRestartAt != nil {
 		row("下次重启", d.NextRestartAt.Local().Format(time.DateTime))
 	}
@@ -121,8 +130,22 @@ func describeTask(t scheduler.Task) taskInfo {
 		Environment: describeEnv(t.Config.Environment),
 		Stdin:       values["stdin"], Stdout: values["stdout"], Stderr: values["stderr"],
 		Restart: values["restart"], RestartDelay: values["restart-delay"],
-		Supervisor: t.Command, TaskPath: scheduler.TaskPath(t.Name),
+		RestartMaxDelay: values["restart-max-delay"], RestartLimit: t.Config.Limit(),
+		RestartResetAfter: values["restart-reset-after"],
+		Supervisor:        t.Command, TaskPath: scheduler.TaskPath(t.Name),
 	}
+}
+
+func (item taskInfo) restartText() string {
+	limit := "不限"
+	if item.RestartLimit != 0 {
+		limit = fmt.Sprintf("%d 次", item.RestartLimit)
+	}
+	return fmt.Sprintf(`重启策略    %s
+重启延迟    %s
+最大延迟    %s
+重启上限    %s
+稳定时长    %s`, item.Restart, item.RestartDelay, cmp.Or(item.RestartMaxDelay, "未设置（固定延迟）"), limit, item.RestartResetAfter)
 }
 
 func info(out io.Writer, t scheduler.Task, asJSON bool) error {
@@ -149,8 +172,7 @@ func info(out io.Writer, t scheduler.Task, asJSON bool) error {
 标准输出    %s
 标准错误    %s
 
-重启策略    %s
-重启延迟    %s
+%s
 
 上次运行    %s
 上次结果    %s
@@ -159,7 +181,7 @@ func info(out io.Writer, t scheduler.Task, asJSON bool) error {
 计划任务    %s
 %s`, item.Name, cmp.Or(singleLine(item.Description), "（无）"), item.State, item.Autostart,
 		item.Executable, argumentText(item.Arguments), item.WorkingDirectory, envInfoText(item.Environment),
-		item.Stdin, item.Stdout, item.Stderr, item.Restart, item.RestartDelay,
+		item.Stdin, item.Stdout, item.Stderr, item.restartText(),
 		last, result, item.Supervisor, item.TaskPath, runtimeText(t, item.Runtime, "    "))
 	return err
 }
