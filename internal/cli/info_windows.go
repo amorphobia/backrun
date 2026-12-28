@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
 	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
@@ -17,12 +18,13 @@ import (
 // status exposes only scheduler state and live instance details, never the
 // target's command line, files or environment.
 type taskStatus struct {
-	Name       string            `json:"name"`
-	State      string            `json:"state"`
-	Autostart  bool              `json:"autostart"`
-	LastRun    *string           `json:"lastRun"`
-	LastResult *uint32           `json:"lastResult"`
-	Runtime    *instance.Details `json:"runtime"`
+	Name           string            `json:"name"`
+	State          string            `json:"state"`
+	Autostart      bool              `json:"autostart"`
+	AutostartDelay string            `json:"autostartDelay"`
+	LastRun        *string           `json:"lastRun"`
+	LastResult     *uint32           `json:"lastResult"`
+	Runtime        *instance.Details `json:"runtime"`
 }
 
 type taskInfo struct {
@@ -45,7 +47,10 @@ type taskInfo struct {
 }
 
 func describeStatus(t scheduler.Task) taskStatus {
-	s := taskStatus{Name: t.Name, State: t.State, Autostart: t.Config.Autostart, LastResult: t.LastResult}
+	s := taskStatus{
+		Name: t.Name, State: t.State, LastResult: t.LastResult,
+		Autostart: t.Config.Autostart, AutostartDelay: config.FormatAutostartDelay(t.Config.AutostartDelay),
+	}
 	if t.LastRun != "" {
 		// Task Scheduler supplies local wall time without a UTC offset.
 		local := strings.Replace(t.LastRun, " ", "T", 1)
@@ -113,8 +118,8 @@ func status(out io.Writer, t scheduler.Task, asJSON bool) error {
 		return json.NewEncoder(out).Encode(s)
 	}
 	last, result := historyText(t)
-	_, err := fmt.Fprintf(out, "任务\t%s\n调度器状态\t%s\n登录自启\t%t\n上次运行\t%s\n上次结果\t%s\n%s",
-		s.Name, s.State, s.Autostart, last, result, runtimeText(t, s.Runtime, "\t"))
+	_, err := fmt.Fprintf(out, "任务\t%s\n调度器状态\t%s\n登录自启\t%s\n上次运行\t%s\n上次结果\t%s\n%s",
+		s.Name, s.State, t.Config.AutostartText(), last, result, runtimeText(t, s.Runtime, "\t"))
 	return err
 }
 
@@ -161,7 +166,7 @@ func info(out io.Writer, t scheduler.Task, asJSON bool) error {
 	_, err := fmt.Fprintf(out, `任务名称    %s
 任务说明    %s
 任务状态    %s
-登录自启    %t
+登录自启    %s
 
 程序路径    %s
 启动参数    %s
@@ -179,7 +184,7 @@ func info(out io.Writer, t scheduler.Task, asJSON bool) error {
 
 监管程序    %s
 计划任务    %s
-%s`, item.Name, cmp.Or(singleLine(item.Description), "（无）"), item.State, item.Autostart,
+%s`, item.Name, cmp.Or(singleLine(item.Description), "（无）"), item.State, t.Config.AutostartText(),
 		item.Executable, argumentText(item.Arguments), item.WorkingDirectory, envInfoText(item.Environment),
 		item.Stdin, item.Stdout, item.Stderr, item.restartText(),
 		last, result, item.Supervisor, item.TaskPath, runtimeText(t, item.Runtime, "    "))

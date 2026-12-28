@@ -1,5 +1,11 @@
 # 版本说明
 
+## 0.17.0
+
+- 支持登录自启延迟，例如 `backrun add demo D:\Tools\worker.exe -a -D 30s`。`autostart-delay` 独立于自启开关，关闭自启会保留延迟。手动启动、重启和自动重试不受影响。
+- GUI 在“登录时自动启动”旁增加数值和单位选择。`info`、`status` 和导入预览会显示延迟，JSON 增加 `autostartDelay`。
+- 复制、重命名和 XML 导入导出保留延迟。零延迟沿用旧 XML 格式，含有非零延迟的导出文件需用 0.17 或更新版本导入。
+
 ## 0.16.0
 
 - 新增 `backrun check --all` 和 `backrun check -a`，支持 `-j` / `--json`。汇总所有可管理任务的运行条件，提示待生效的配置项和监管器版本差异。每个任务按最高级别计数，单任务 `check` 输出保持不变。

@@ -17,6 +17,7 @@ import (
 type Config struct {
 	Description           string
 	Autostart             bool
+	AutostartDelay        time.Duration
 	Executable            string
 	Arguments             []string
 	WorkingDirectory      string
@@ -191,6 +192,9 @@ func (c Config) Validate() error {
 	if !validText(c.Description) {
 		return errors.New("说明含有 XML 不支持的字符")
 	}
+	if c.AutostartDelay < 0 || c.AutostartDelay%time.Second != 0 {
+		return errAutostartDelay
+	}
 	return c.ValidateRestart()
 }
 
@@ -247,6 +251,7 @@ func (c Config) Settings() []Setting {
 	return []Setting{
 		{"description", c.Description, c.Description == ""},
 		{"autostart", strconv.FormatBool(c.Autostart), !c.Autostart},
+		{"autostart-delay", FormatAutostartDelay(c.AutostartDelay), c.AutostartDelay == 0},
 		{"working-directory", dir, strings.EqualFold(filepath.Clean(dir), defaults.Directory())},
 		streamSetting("stdin", c.Stdin),
 		streamSetting("stdout", c.Stdout),
@@ -289,6 +294,16 @@ func (c Config) With(key string, value *string) (Config, error) {
 			return c, errors.New("autostart 仅支持 true 或 false")
 		}
 		c.Autostart = s == "true"
+	case "autostart-delay":
+		if value == nil {
+			c.AutostartDelay = 0
+		} else {
+			delay, err := ParseAutostartDelay(s)
+			if err != nil {
+				return c, err
+			}
+			c.AutostartDelay = delay
+		}
 	case "executable", "working-directory", "stdin", "stdout", "stderr":
 		if key == "executable" && value == nil {
 			return c, errors.New("executable 是必填项，不能重置")

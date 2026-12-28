@@ -69,6 +69,7 @@ foreach ($command in 'info', 'status', 'check') {
     }
 }
 foreach ($invalid in 'export demo', 'import --dry-run', 'import demo.xml -n', 'repair --rebind', 'version extra',
+    'add demo app.exe -D 500ms', 'add demo app.exe -D 1s --autostart-delay 2s', 'set demo autostart-delay -1s',
     'check --all demo', 'check demo -a', 'check -a --all',
     'copy demo', 'copy demo -a --autostart', 'rename demo', 'rename -a',
     'events -n -1', 'log', 'log -s', 'log -j', 'log -g', 'log --gui', 'log -o -e') {

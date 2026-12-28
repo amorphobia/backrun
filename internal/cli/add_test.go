@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
 )
@@ -28,29 +29,41 @@ func TestAddOptionPositions(t *testing.T) {
 		t.Fatal(err)
 	}
 	const name, exe = "本地 服务", "worker.exe"
-	params := []string{"-a", "--restart=never", "--restart-limit", "0", "-m", "-s", "-d", "--help", "--", "", "a b", "x\"y"}
+	params := []string{"-a", "-D", "17s", "--restart=never", "--restart-limit", "0", "-m", "-s", "-d", "--help", "--", "", "a b", "x\"y"}
 	want := config.Config{
 		Executable: filepath.Join(cwd, exe), Arguments: params,
-		Description: "服务 A=B", Autostart: true, WorkingDirectory: filepath.Join(cwd, "工作 目录"),
+		Description: "服务 A=B", Autostart: true, AutostartDelay: 90 * time.Second, WorkingDirectory: filepath.Join(cwd, "工作 目录"),
 		Stdin: filepath.Join(cwd, "in"), Stdout: filepath.Join(cwd, "out"), Stderr: filepath.Join(cwd, "err"),
 		Restart: "on-failure", RestartDelay: "500ms", RestartMaxDelay: "2s", RestartLimit: "3", RestartResetAfter: "30s",
 	}
-	long := []string{"--description", "服务 A=B", "--autostart", "--working-directory", "工作 目录",
+	long := []string{"--description", "服务 A=B", "--autostart", "--autostart-delay", "1m30s", "--working-directory", "工作 目录",
 		"--stdin", "in", "--stdout", "out", "--stderr", "err", "--restart", "on-failure", "--restart-delay", "500ms",
 		"--restart-max-delay", "2s", "--restart-limit", "3", "--restart-reset-after", "30s"}
-	short := []string{"-d", "服务 A=B", "-a", "-w", "工作 目录", "-i", "in", "-o", "out", "-e", "err",
+	short := []string{"-d", "服务 A=B", "-D", "90s", "-a", "-w", "工作 目录", "-i", "in", "-o", "out", "-e", "err",
 		"-r", "on-failure", "-m", "2s", "-n", "3", "-s", "30s", "-t", "500ms"}
 	for _, args := range [][]string{
 		slices.Concat([]string{name, exe}, long),
 		slices.Concat(short, []string{name, exe}),
 		slices.Concat([]string{name}, long, []string{exe}),
-		{"--autostart=true", "-m=2s", name, "--description=服务 A=B", "-w", "工作 目录", "--restart-limit=3", exe,
+		{"--autostart=true", "-m=2s", name, "--description=服务 A=B", "-w", "工作 目录", "--restart-limit=3", exe, "-D=1m30s",
 			"--stdin=in", "-o", "out", "--stderr=err", "--restart=on-failure", "-t", "500ms", "-s=30s"},
 	} {
 		input := slices.Concat([]string{"add"}, args, []string{"--"}, params)
 		got, err := Parse(input)
 		if err != nil || got.Command != "add" || got.Help || got.Name != name || !reflect.DeepEqual(got.Config, want) {
 			t.Errorf("Parse(%q) = %+v, %v, want configuration %+v", input, got, err, want)
+		}
+	}
+}
+
+func TestAddAutostartDelayOnly(t *testing.T) {
+	for _, args := range [][]string{
+		{"demo", "app.exe", "--autostart-delay=10s"},
+		{"-D", "10s", "demo", "app.exe", "--autostart=false"},
+	} {
+		r, err := Parse(append([]string{"add"}, args...))
+		if err != nil || r.Config.Autostart || r.Config.AutostartDelay != 10*time.Second {
+			t.Fatalf("saved delay changed autostart: %+v, %v", r, err)
 		}
 	}
 }
@@ -82,6 +95,9 @@ func TestAddOptionBoundaries(t *testing.T) {
 func TestAddInvalidOptions(t *testing.T) {
 	for _, args := range [][]string{
 		{"-a", "demo", "app.exe", "--autostart=false"},
+		{"-D", "30s", "demo", "app.exe", "--autostart-delay=2m"},
+		{"demo", "app.exe", "-D"}, {"demo", "app.exe", "--autostart-delay="},
+		{"demo", "app.exe", "-D=-1s"}, {"demo", "app.exe", "--autostart-delay", "500ms"},
 		{"demo", "-r", "always", "app.exe", "--restart=always"},
 		{"demo", "app.exe", "-d", "", "-d", "again"},
 		{"demo", "--unknown", "app.exe"}, {"demo", "app.exe", "-j"},

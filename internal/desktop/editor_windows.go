@@ -48,6 +48,7 @@ type taskEditor struct {
 	originalName, name string
 	fixedName          bool
 	original, draft    config.Config
+	logonDelay         logonDelayInput
 	args               *argumentEditor
 	rules              []*editorRule
 	backoff, limited   restartToggle
@@ -58,8 +59,9 @@ func newTaskEditor(name string, cfg config.Config) *taskEditor {
 	e := &taskEditor{
 		originalName: name, name: name, fixedName: name != "",
 		original: cfg, draft: cfg, args: newArgumentEditor(slices.Clone(cfg.Arguments)),
-		backoff: newRestartToggle(cfg.RestartMaxDelay != "", "1m"),
-		limited: newRestartToggle(cfg.Limit() > 0, "5"),
+		logonDelay: newLogonDelayInput(cfg.AutostartDelay),
+		backoff:    newRestartToggle(cfg.RestartMaxDelay != "", "1m"),
+		limited:    newRestartToggle(cfg.Limit() > 0, "5"),
 	}
 	for _, v := range cfg.Environment {
 		e.rules = append(e.rules, &editorRule{name: v.Name, action: envAction(v), value: v.Value})
@@ -74,7 +76,9 @@ func newImportEditor(name string, cfg config.Config) *taskEditor {
 }
 
 func (e *taskEditor) dirty() bool {
-	if e.name != e.originalName || e.args.dirty() || !reflect.DeepEqual(e.draft, e.original) ||
+	delay, err := e.logonDelay.duration()
+	if err != nil || delay != e.original.AutostartDelay ||
+		e.name != e.originalName || e.args.dirty() || !reflect.DeepEqual(e.draft, e.original) ||
 		e.backoff.enabled != (e.original.RestartMaxDelay != "") || e.limited.enabled != (e.original.Limit() > 0) ||
 		len(e.rules) != len(e.original.Environment) {
 		return true
@@ -112,6 +116,10 @@ func (e *taskEditor) result() (string, config.Config, error) {
 		cfg.Executable = d.Executable
 	}
 	cfg.Autostart = d.Autostart
+	cfg.AutostartDelay, err = e.logonDelay.duration()
+	if err != nil {
+		return fail(pageBasic, err)
+	}
 	if err := e.validateRestart(); err != nil {
 		return fail(pageRestart, err)
 	}
@@ -160,7 +168,7 @@ func (e *taskEditor) result() (string, config.Config, error) {
 func (e *taskEditor) view(c *ui.Context, w *mygo.Window) {
 	tabs(c, &e.page, "基本设置", "重启策略", "标准流", "环境变量")
 	body := ui.Scroll(c.Key(e.page)).Grow(1).FillWidth().Padding(16).Gap(11)
-	if _, h := c.Size(); e.page == pageRestart && h < 410 {
+	if _, h := c.Size(); (e.page == pageBasic || e.page == pageRestart) && h < 410 {
 		body.Padding(10, 16).Gap(6)
 	}
 	body.Children(func() {
@@ -202,7 +210,7 @@ func (e *taskEditor) basic(c *ui.Context, w *mygo.Window) {
 	})
 	editorPath(c, w, "目标程序", &e.draft.Executable, "程序文件路径")
 	editorPath(c, w, "工作目录", &e.draft.WorkingDirectory, "留空使用目标程序所在目录")
-	ui.Checkbox(c, &e.draft.Autostart, "登录时自动启动")
+	e.logonDelay.view(c, &e.draft.Autostart)
 	e.args.view(c)
 }
 

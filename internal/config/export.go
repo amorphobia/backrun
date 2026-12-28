@@ -30,6 +30,9 @@ func EncodeExport(name string, c Config) ([]byte, error) {
 	}
 	doc := c.document(exportRoot)
 	doc.Name, doc.Description, doc.Autostart = name, c.Description, &c.Autostart
+	if c.AutostartDelay > 0 {
+		doc.AutostartDelay = FormatAutostartDelay(c.AutostartDelay)
+	}
 	var buf bytes.Buffer
 	buf.WriteString(xml.Header)
 	enc := xml.NewEncoder(&buf)

@@ -36,6 +36,7 @@ const settings = `配置项
   arguments            目标程序启动参数，默认无参数
   description          任务说明，默认空
   autostart            true / false，默认 false
+  autostart-delay      登录自启延迟，非负整秒时长，如 30s 或 1m30s，默认 0s
   working-directory    默认使用目标程序所在目录
   stdin                输入文件，默认 NUL
   stdout、stderr       分别追加到指定文件，默认各自写入 NUL
@@ -73,12 +74,14 @@ var commands = []commandHelp{
 		detail: `任务名在前，程序路径在后。选项可放在两者之前、之间或之后。
 环境选项可以重复，但变量名不能重复（忽略大小写）。其他配置项只能指定一次。
 选项值可用空格或等号分隔，如 --restart=always。相对路径按调用目录解析。
+单独设置登录自启延迟不会开启自启。手动启动、手动重启和自动重试均不等待此延迟。
 连续重启次数用尽且仍需重启时，监管器记录错误并停止。always 下正常退出也计入重启。
 任务名以 - 开头时，在名称前加 --。程序路径和选项之后的 -- 用于分隔目标参数。
 启动参数和环境变量规则以明文保存，请勿放入凭据。注册后不会立即启动程序。`,
 		options: []option{
 			{"-d", "--description", "<text>", "任务说明，默认空"},
 			autostartOption,
+			{"-D", "--autostart-delay", "<duration>", "登录自启延迟，非负整秒时长，例如 30s 或 1m30s，默认 0s"},
 			{"-w", "--working-directory", "<dir>", "工作目录，默认使用目标程序所在目录"},
 			{"-i", "--stdin", "<file>", "输入文件，默认 NUL"},
 			{"-o", "--stdout", "<file>", "追加标准输出，默认 NUL"},
@@ -92,7 +95,7 @@ var commands = []commandHelp{
 			{"-X", "--env-expand", "NAME=VALUE", "对继承环境中的 %变量名% 展开一次"},
 			{"-U", "--unset-env", "NAME", "对目标程序屏蔽指定变量"},
 		},
-		example: `add 本地服务 D:\Tools\worker.exe -a -r on-failure -E MODE=prod -- --config "D:\Config A\app.toml"
+		example: `add 本地服务 D:\Tools\worker.exe -a -D 30s -r on-failure -E MODE=prod -- --config "D:\Config A\app.toml"
   backrun add 同步任务 D:\Tools\sync.exe -r always -t 5s -m 1m -n 5 -s 2m`,
 	},
 	{
@@ -105,6 +108,7 @@ var commands = []commandHelp{
 		detail: `显示已保存的配置（含默认值）、调度器状态、当前实例详情、上次运行结果和注册路径。
 文本和 JSON 均完整显示启动参数及任务环境变量的操作、名称和原值，分享前请检查敏感信息。
 expand 保留未展开的模板。unset 没有值，JSON 中的 value 为 null。
+登录自启关闭时仍显示保留的延迟。JSON 中 autostartDelay 为时长字符串，默认 "0s"。
 重启策略显示已保存的配置。当前实例单独显示连续重启次数及等待中的实际延迟。
 配置状态列出待重启的配置项名称。运行中的监管器与当前程序版本不同会单独提示。
 无法读取实例详情时显示未知。` + jsonPlacement,
@@ -113,7 +117,7 @@ expand 保留未展开的模板。unset 没有值，JSON 中的 value 为 null�
 	},
 	{
 		name: "status", usage: namedJSONUsage, summary: "查看任务状态、当前实例和上次运行结果",
-		detail: `显示调度器状态、登录自启、上次运行时间和结果。
+		detail: `显示调度器状态、登录自启及延迟、上次运行时间和结果。JSON 中 autostartDelay 默认为 "0s"。
 Running 包括首进程运行、后继进程运行和等待自动重启。
 实例详情包括当前阶段、监管器版本、进程 ID、运行时长和累计自动重启次数。
 0.13 起的监管器还显示连续重启次数和上限，等待时显示本次延迟和下次重启时间。
@@ -152,7 +156,7 @@ Running 包括首进程运行、后继进程运行和等待自动重启。
 	},
 	{
 		name: "start", usage: "<name>", summary: "请求调度器启动任务",
-		detail:  "已有实例时不会重复启动。请求成功后，可用 backrun status <name> 查看调度器状态。",
+		detail:  "手动启动不等待登录自启延迟。已有实例时不会重复启动。请求成功后，可用 backrun status <name> 查看调度器状态。",
 		example: "start 本地服务",
 	},
 	{
@@ -162,7 +166,7 @@ Running 包括首进程运行、后继进程运行和等待自动重启。
 	},
 	{
 		name: "restart", usage: "<name>", summary: "停止旧实例并按最新配置启动",
-		detail:  "等待旧实例停止，超时则取消启动。任务已停止时直接请求启动。新实例的重启次数和延迟重新计算。",
+		detail:  "等待旧实例停止，超时则取消启动。任务已停止时直接请求启动。手动重启不等待登录自启延迟。新实例的重启次数和重试延迟重新计算。",
 		example: "restart 本地服务",
 	},
 	{
@@ -171,6 +175,7 @@ Running 包括首进程运行、后继进程运行和等待自动重启。
 指定普通配置项时输出已保存的值或默认值。运行中的监管器可能仍使用旧配置。
 get <name> executable 输出目标程序的绝对路径。
 get <name> arguments 按 Windows 命令行规则输出参数，无参数时输出空行。
+get <name> autostart-delay 返回登录自启延迟，含关闭自启后保留的值。
 get <name> restart-max-delay 未设置时输出空行，表示固定延迟。
 get <name> env 仅列出变量名和操作（set、expand、unset）。
 get <name> env NAME 显示未展开的原值。已屏蔽或未配置时返回错误。
@@ -183,6 +188,7 @@ get <name> env NAME 显示未展开的原值。已屏蔽或未配置时返回错
 		detail: `相对路径按调用目录解析。进程、环境和重启配置在下次启动监管器时生效。
 set <name> executable <path> 更换目标程序，保留参数和显式指定的工作目录。
 set <name> arguments -- [<parameters...>] 整组替换启动参数，-- 后无参数时清空。
+设置 autostart-delay 不会开启自启，关闭 autostart 也会保留延迟。两项均在下次登录时生效。
 连续重启次数用尽且仍需重启时，监管器记录错误并停止。always 下正常退出也计入重启。
 启动参数和环境变量以明文保存，请勿放入凭据。一次可更新一个变量，名称忽略大小写。
   env NAME=VALUE         设置字面值，NAME= 表示空值
@@ -192,6 +198,7 @@ set <name> arguments -- [<parameters...>] 整组替换启动参数，-- 后无�
 ` + settings,
 		example: `set 本地服务 executable D:\Tools\worker.exe
   backrun set 本地服务 arguments -- --config "D:\Config A\app.toml"
+  backrun set 本地服务 autostart-delay 30s
   backrun set 本地服务 restart on-failure
   backrun set 本地服务 restart-max-delay 1m
   backrun set 本地服务 restart-limit 5
@@ -203,6 +210,7 @@ set <name> arguments -- [<parameters...>] 整组替换启动参数，-- 后无�
 		name: "reset", usage: "<name> <key> [<variable>]", summary: "重置配置项或环境变量规则",
 		detail: `重置标准流只解除重定向，保留用户文件。需要立即应用时请执行 restart。
 reset <name> arguments 清空全部启动参数。
+reset <name> autostart 关闭登录自启并保留延迟。reset <name> autostart-delay 仅将延迟清零。
 reset <name> restart-max-delay 恢复固定延迟。reset <name> restart-limit 取消重启次数限制。
 reset <name> env NAME 撤销指定变量的规则，恢复继承。
 reset <name> env 撤销此任务的全部环境变量规则。
@@ -213,7 +221,7 @@ reset <name> env 撤销此任务的全部环境变量规则。
 	{
 		name: "copy", usage: "<name> <new-name> [-a | --autostart]", summary: "复制任务的已保存配置",
 		detail: `可复制正在运行的任务，不影响原实例。副本使用当前 Backrun 注册，不会立即启动。
-副本默认关闭登录自启。工作目录和标准流沿用原路径，启动前请确认是否需要改用其他文件。
+副本默认关闭登录自启并保留延迟。工作目录和标准流沿用原路径，启动前请确认是否需要改用其他文件。
 选项可放在两个名称之前、之间或之后。名称以 - 开头时，请在两个名称前加 --。
 新任务名不能与已有任务重名，名称比较忽略大小写。`,
 		options: []option{autostartOption.withDescription("为副本开启登录自启")},
@@ -221,7 +229,7 @@ reset <name> env 撤销此任务的全部环境变量规则。
 	},
 	{
 		name: "rename", usage: "<name> <new-name>", summary: "重命名已停止的任务",
-		detail: `保留原监管程序路径、任务配置和登录自启设置。运行中的任务请先执行 backrun stop <name>。
+		detail: `保留原监管程序路径、任务配置、登录自启及延迟。运行中的任务请先执行 backrun stop <name>。
 新任务名不能与已有任务重名，也不能只更改大小写。名称以 - 开头时，请在两个名称前加 --。
 重命名前的事件仍可用 backrun events <name> 按原名称查询。`,
 		example: "rename 本地服务 同步服务\n  backrun rename -- -worker -sync",
@@ -230,6 +238,7 @@ reset <name> env 撤销此任务的全部环境变量规则。
 		name: "export", usage: "<name> <file|-> [options]", summary: "导出单个任务的 Backrun XML",
 		detail: `将已保存的配置写入 UTF-8 文件。使用 - 时只向标准输出写入 XML。
 导出包含完整启动参数和环境变量明文，请妥善保管。不会导出账户或运行历史。
+非零登录自启延迟会随配置导出，即使自启已关闭。
 任务名或文件名以 - 开头时，将选项放在前面，用 -- 结束选项解析。`,
 		options: []option{
 			{"-f", "--force", "", "允许覆盖已有的导出文件"},
@@ -242,7 +251,7 @@ reset <name> env 撤销此任务的全部环境变量规则。
 		detail: `读取 UTF-8 文件或标准输入（-），上限 16 MiB。默认按 XML 中的名称新建，重名时报错。
 程序、工作目录和标准流的相对路径以 XML 所在目录为准，标准输入使用当前目录。
 预览时附带运行条件检查，跳过 UNC 路径。文件缺失不影响配置导入。
-只接受 BackrunTask 格式。导入会恢复登录自启设置，不会立即启动程序。
+只接受 BackrunTask 格式。导入会恢复登录自启及延迟，不会立即启动程序。
 替换时保留原监管程序路径，省略的配置恢复默认。请只导入可信的配置。`,
 		options: []option{
 			{"-n", "--name", "<name>", "指定目标任务名，覆盖文件中的名称"},

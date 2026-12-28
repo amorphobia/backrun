@@ -12,14 +12,15 @@ import (
 var taskRoot = xml.Name{Space: "urn:backrun:task", Local: "Backrun"}
 
 type documentXML struct {
-	XMLName     xml.Name
-	Version     string `xml:"version,attr"`
-	Name        string `xml:",omitempty"`
-	Description string `xml:",omitempty"`
-	Autostart   *bool  `xml:",omitempty"`
-	Process     processXML
-	Restart     *restartXML     `xml:",omitempty"`
-	Environment *environmentXML `xml:",omitempty"`
+	XMLName        xml.Name
+	Version        string `xml:"version,attr"`
+	Name           string `xml:",omitempty"`
+	Description    string `xml:",omitempty"`
+	Autostart      *bool  `xml:",omitempty"`
+	AutostartDelay string `xml:",omitempty"`
+	Process        processXML
+	Restart        *restartXML     `xml:",omitempty"`
+	Environment    *environmentXML `xml:",omitempty"`
 }
 
 type processXML struct {
@@ -96,7 +97,7 @@ func (c Config) document(root xml.Name) documentXML {
 // contain the metadata stored elsewhere in a registered task.
 var children = map[string][]string{
 	"Backrun":     {"Process", "Restart", "Environment"},
-	"BackrunTask": {"Name", "Description", "Autostart", "Process", "Restart", "Environment"},
+	"BackrunTask": {"Name", "Description", "Autostart", "AutostartDelay", "Process", "Restart", "Environment"},
 	"Process":     {"Executable", "Arguments", "WorkingDirectory", "Stdin", "Stdout", "Stderr"},
 	"Arguments":   {"Arg"},
 	"Restart":     {"Policy", "Delay", "MaxDelay", "Limit", "ResetAfter"},
@@ -164,10 +165,11 @@ type parsedXML struct {
 }
 
 func (c *parsedXML) decode(r io.Reader, root xml.Name) error {
-	var autostart string
+	var autostart, autostartDelay string
 	values := map[string]*string{
 		"Name": &c.Name, "Description": &c.Description, "Autostart": &autostart,
-		"Executable": &c.Executable, "WorkingDirectory": &c.WorkingDirectory,
+		"AutostartDelay": &autostartDelay,
+		"Executable":     &c.Executable, "WorkingDirectory": &c.WorkingDirectory,
 		"Stdin": &c.Stdin, "Stdout": &c.Stdout, "Stderr": &c.Stderr,
 		"Policy": &c.Restart, "Delay": &c.RestartDelay,
 		"MaxDelay": &c.RestartMaxDelay, "Limit": &c.RestartLimit, "ResetAfter": &c.RestartResetAfter,
@@ -241,6 +243,13 @@ func (c *parsedXML) decode(r io.Reader, root xml.Name) error {
 			return errors.New("Autostart 仅支持 true 或 false")
 		}
 		c.Autostart = autostart == "true"
+	}
+	if seen["AutostartDelay"] {
+		delay, err := ParseAutostartDelay(autostartDelay)
+		if err != nil {
+			return err
+		}
+		c.AutostartDelay = delay
 	}
 	return nil
 }

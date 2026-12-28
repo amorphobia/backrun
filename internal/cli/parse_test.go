@@ -385,6 +385,7 @@ func TestParseInvalid(t *testing.T) {
 		{"set", "x", "arguments"}, {"set", "x", "arguments", "value"}, {"set", "x", "arguments", "--", "a\x00b"},
 		{"set", "x", "executable", ""}, {"set", "x", "executable", "x.exe", "--", "extra"},
 		{"set", "x", "restart-delay", "0s"}, {"set", "x", "autostart", "yes"},
+		{"set", "x", "autostart-delay", "-1s"}, {"set", "x", "autostart-delay", "500ms"},
 		{"set", "x", "restart-max-delay", ""}, {"set", "x", "restart-limit", "1.5"}, {"set", "x", "restart-reset-after", "0s"},
 		{"run"}, {"stop", ""}, {"restart", "x", "y"}, {"status", " x"}, {"remove", `a\b`},
 	} {

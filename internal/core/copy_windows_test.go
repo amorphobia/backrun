@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/scheduler"
@@ -16,7 +17,7 @@ func TestCopyConfig(t *testing.T) {
 	task := scheduler.Task{
 		Name: "source", State: "Running", HasLogon: true,
 		Config: config.Config{
-			Executable: `D:\Tools\worker.exe`, Autostart: true,
+			Executable: `D:\Tools\worker.exe`, Autostart: true, AutostartDelay: 30 * time.Second,
 			Arguments:   []string{"", "--port", "8000"},
 			Environment: []config.EnvVar{{Name: "MODE", Value: "prod"}},
 			Stdout:      `D:\Logs\worker.log`, Restart: "always",

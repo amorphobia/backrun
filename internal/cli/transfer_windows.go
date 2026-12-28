@@ -69,7 +69,7 @@ func previewImport(out io.Writer, t scheduler.Task, action string) error {
 	_, err := fmt.Fprintf(out, `导入预览    将%s任务（未写入）
 任务名称    %s
 任务说明    %s
-登录自启    %t
+登录自启    %s
 程序路径    %s
 启动参数    %d 个
 工作目录    %s
@@ -80,7 +80,7 @@ func previewImport(out io.Writer, t scheduler.Task, action string) error {
 %s
 监管程序    %s
 计划任务    %s
-`, action, item.Name, cmp.Or(singleLine(item.Description), "（无）"), item.Autostart,
+`, action, item.Name, cmp.Or(singleLine(item.Description), "（无）"), t.Config.AutostartText(),
 		item.Executable, len(item.Arguments), item.WorkingDirectory, envPreview(item.Environment),
 		item.Stdin, item.Stdout, item.Stderr, item.restartText(),
 		item.Supervisor, item.TaskPath)

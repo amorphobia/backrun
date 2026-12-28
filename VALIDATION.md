@@ -2,6 +2,14 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-28 0.17 登录自启延迟
+
+- 基于 `227b842` 执行 `go generate .` 并构建。CLI 和 Windows 文件版本均为 `0.17.0`。文件大小为 12,840,448 字节，SHA-256 为 `55b92273326398d2d3ed243c5f7a3afc91ced92fbab814bc77b503a3831fbcdf`。更新程序文件后，原有的 4 个 Backrun 实例均继续运行。
+- 全量 Go 测试、`go vet ./...`、`go vet ./assets/generate.go` 及 cli、config、core、instance、scheduler、desktop 的竞态检测通过。覆盖整秒校验、等价时长、导出格式、旧任务兼容以及独立切换延迟和自启开关。
+- [T02](scripts/Test-Terminal.ps1) 验证三种终端、22 个命令的帮助、非法时长和重复选项。Windows PowerShell 5.1 对错误重定向仍保留 Shell 格式。
+- Windows 11 普通账户下的 [T05、T13、T14、T16、T23、T26、T28](integration/Test-Windows.ps1) 通过。T28 回读登录触发器的用户、启用状态和延迟，验证开关与零值、非零值的四种组合。核对延迟在复制、重命名及 XML 往返中的保留行为，零延迟省略导出字段。更改自启设置没有改写任务 `Data`。
+- 使用 60 秒和 90 秒登录延迟，验证手动启动、重启和异常退出后的自动重试均不等待该延迟。运行中修改登录延迟没有打断实例或产生待重启提示。MyGo 离线测试覆盖两套样式、最窄窗口、125% 字号、禁用控件和切换延迟单位。未执行真实注销登录计时或 Windows Server 实测。
+
 ## 2026-12-28 0.16 全部任务检查
 
 - 基于 `607cf2d` 执行 `go generate .` 并构建。CLI 和 Windows 文件版本均为 `0.16.0`。文件大小为 12,836,864 字节，SHA-256 为 `c4ff76f1d00f76ae02ce84281091d53e29b33d74f55f86207cd89a3db12abe38`。更新程序文件后，原有的 4 个 Backrun 实例均继续运行。

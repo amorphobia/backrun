@@ -71,7 +71,7 @@ func newTask(name string, c config.Config) (scheduler.Task, error) {
 	if err != nil {
 		return scheduler.Task{}, err
 	}
-	return scheduler.Task{Name: name, Command: exe, Config: c, HasLogon: c.Autostart}, nil
+	return scheduler.Task{Name: name, Command: exe, Config: c, HasLogon: c.NeedsLogonTrigger()}, nil
 }
 
 func (s *Service) Add(name string, c config.Config) error {
@@ -93,8 +93,8 @@ func editedTask(original scheduler.Task, cfg config.Config) scheduler.Task {
 	next.Config = cfg
 	// A disabled logon trigger and no trigger both mean Autostart=false.
 	// Preserve the distinction when changing unrelated fields.
-	if original.Config.Autostart != cfg.Autostart {
-		next.HasLogon = cfg.Autostart
+	if original.Config.Autostart != cfg.Autostart || original.Config.AutostartDelay != cfg.AutostartDelay {
+		next.HasLogon = cfg.NeedsLogonTrigger()
 	}
 	return next
 }
@@ -109,8 +109,8 @@ func (s *Service) Configure(name, key string, value *string) error {
 	if err != nil {
 		return err
 	}
-	if key == "autostart" {
-		next.HasLogon = next.Config.Autostart
+	if key == "autostart" || key == "autostart-delay" {
+		next.HasLogon = next.Config.NeedsLogonTrigger()
 	}
 	return s.Update(old, next)
 }

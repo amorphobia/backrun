@@ -33,7 +33,7 @@ func TestInfoDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"name": "服务 A", "description": "", "state": "Ready", "autostart": false,
+		"name": "服务 A", "description": "", "state": "Ready", "autostart": false, "autostartDelay": "0s",
 		"executable": "D:\\App\\worker.exe", "arguments": []any{}, "workingDirectory": "D:\\App",
 		"environment": []any{},
 		"stdin":       "NUL", "stdout": "NUL", "stderr": "NUL", "restart": "never", "restartDelay": "5s",
@@ -104,7 +104,7 @@ func TestInfoSavedSettings(t *testing.T) {
 		Name: "worker", State: "Running", Command: "D:\\tools\\old.exe",
 		LastRun: "2026-12-25 09:30:00", LastResult: &code,
 		Config: config.Config{
-			Description: "第一行\n第二行", Autostart: true, Executable: "D:\\worker.exe", Arguments: slices.Clone(args),
+			Description: "第一行\n第二行", Autostart: true, AutostartDelay: 30 * time.Second, Executable: "D:\\worker.exe", Arguments: slices.Clone(args),
 			WorkingDirectory: "D:\\work dir", Stdin: "D:\\in", Stdout: "D:\\out", Stderr: "D:\\err",
 			Restart: "on-failure", RestartDelay: "5000ms", RestartMaxDelay: "60s", RestartLimit: "5", RestartResetAfter: "2m",
 		},
@@ -115,7 +115,7 @@ func TestInfoSavedSettings(t *testing.T) {
 	}
 	text := out.String()
 	for _, s := range []string{"\"第一行\\n第二行\"", "3758096488 (0xE0000068)", "D:\\tools\\old.exe", "on-failure", "5000ms",
-		"最大延迟    60s", "重启上限    5 次", "稳定时长    2m"} {
+		"登录自启    开启，延迟 30 秒", "最大延迟    60s", "重启上限    5 次", "稳定时长    2m"} {
 		if !strings.Contains(text, s) {
 			t.Errorf("missing %q in %q", s, text)
 		}
@@ -134,7 +134,7 @@ func TestInfoSavedSettings(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Description != task.Config.Description || !got.Autostart || !slices.Equal(got.Arguments, args) ||
+	if got.Description != task.Config.Description || !got.Autostart || got.AutostartDelay != "30s" || !slices.Equal(got.Arguments, args) ||
 		got.WorkingDirectory != task.Config.WorkingDirectory || got.Stdin != task.Config.Stdin ||
 		got.Stdout != task.Config.Stdout || got.Stderr != task.Config.Stderr || got.Restart != "on-failure" ||
 		got.RestartMaxDelay != "60s" || got.RestartLimit != 5 || got.RestartResetAfter != "2m" ||
@@ -149,7 +149,7 @@ func TestStatusWithoutSnapshot(t *testing.T) {
 	task := scheduler.Task{
 		Name: fmt.Sprintf("%s-%d", t.Name(), os.Getpid()), State: "Running",
 		LastRun: "2026-12-25 09:30:00", LastResult: &code,
-		Config: config.Config{Autostart: true, Arguments: []string{"private"}, Environment: []config.EnvVar{{Name: "MODE", Value: "private-env"}}},
+		Config: config.Config{AutostartDelay: 90 * time.Second, Arguments: []string{"private"}, Environment: []config.EnvVar{{Name: "MODE", Value: "private-env"}}},
 	}
 	var out bytes.Buffer
 	if err := status(&out, task, true); err != nil {
@@ -160,7 +160,7 @@ func TestStatusWithoutSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]any{
-		"name": task.Name, "state": "Running", "autostart": true,
+		"name": task.Name, "state": "Running", "autostart": false, "autostartDelay": "1m30s",
 		"lastRun": "2026-12-25T09:30:00", "lastResult": float64(23), "runtime": nil,
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -174,6 +174,7 @@ func TestStatusWithoutSnapshot(t *testing.T) {
 		}
 		text := out.String()
 		if strings.Contains(text, "private") || !strings.Contains(text, "上次结果\t23 (0x00000017)") ||
+			!strings.Contains(text, "登录自启\t关闭，保留延迟 1 分钟 30 秒") ||
 			strings.Contains(text, "配置状态\t未知") != task.Active() ||
 			strings.Contains(text, "运行实例\t未知") != task.Active() {
 			t.Error(text)

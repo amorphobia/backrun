@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -1340,6 +1340,103 @@ function Test-T27([string] $Name) {
         (Test-Alive $child.PID) -and (Wait-RuntimePhase $active 'handoff').supervisorPid -eq $live.supervisorPid) 'All-task check created output or changed a running instance'
     $null = Invoke-CLI @('stop', $active)
     foreach ($task in $active, $broken, $Name) { Remove-Demo $task }
+}
+
+function Test-T28([string] $Name) {
+    function Assert-Logon([string] $TaskName, [bool] $Enabled, [int] $Seconds) {
+        $def = (Confirm-TestTask $TaskName).Definition
+        $count = [int]($Enabled -or $Seconds -gt 0)
+        Assert-Result ($def.Settings.Enabled -and $def.Triggers.Count -eq $count -and
+            $def.Data -notmatch 'AutostartDelay') "Unexpected task or trigger count for $TaskName"
+        if ($count) {
+            $trigger = $def.Triggers.Item(1)
+            $delay = if ($trigger.Delay) { [Xml.XmlConvert]::ToTimeSpan($trigger.Delay).TotalSeconds } else { 0 }
+            Assert-Result ($trigger.Type -eq 9 -and (Test-Principal $trigger.UserId) -and
+                $trigger.Enabled -eq $Enabled -and $delay -eq $Seconds) "Wrong logon settings for $TaskName"
+        }
+    }
+
+    $copy = "$Name 副本"
+    $login = "$Name 自启"
+    $renamed = "$Name 改名"
+    $file = Join-Path $scratch 'T28.xml'
+    $pending.Add($Name)
+    $null = Invoke-CLI @('add', $Name, $helper, '-D', '1m30s', '-r', 'on-failure', '-t', '1s',
+        '--', (Join-Path $scratch $Name), '28', '0s', '--probe-runtime')
+    Assert-Logon $Name $false 90
+    $data = (Get-Task $Name).Definition.Data
+    $info = Invoke-CLI @('info', $Name, '-j') | ConvertFrom-Json
+    Assert-Result (!$info.autostart -and $info.autostartDelay -ceq '1m30s' -and
+        (Invoke-CLI @('get', $Name)) -match '(?m)^autostart-delay\s+1m30s\s*$') 'Disabled trigger lost its saved delay'
+    $null = Invoke-CLI @('set', $Name, 'autostart-delay', '500ms') -Fail
+    $null = Invoke-CLI @('set', $Name, 'autostart', 'true')
+    Assert-Logon $Name $true 90
+    $pending.Add($copy)
+    $null = Invoke-CLI @('copy', $Name, $copy)
+    Assert-Logon $copy $false 90
+    $pending.Add($login)
+    $null = Invoke-CLI @('copy', $copy, '-a', $login)
+    Assert-Logon $login $true 90
+    $pending.Add($renamed)
+    $null = Invoke-CLI @('rename', $copy, $renamed)
+    Assert-Logon $renamed $false 90
+    $null = Invoke-CLI @('status', $copy) -Fail
+    $null = $pending.Remove($copy)
+
+    $null = Invoke-CLI @('export', $renamed, $file)
+    Assert-Result (([xml][IO.File]::ReadAllText($file)).DocumentElement.AutostartDelay -ceq '1m30s') 'Missing exported logon delay'
+    $pending.Add($copy)
+    $null = Invoke-CLI @('import', $file, '-n', $copy)
+    Assert-Logon $copy $false 90
+    $null = Invoke-CLI @('import', $file, '-n', $login, '--replace')
+    Assert-Logon $login $false 90
+    foreach ($task in $copy, $login, $renamed) { Remove-Demo $task }
+
+    $null = Invoke-CLI @('reset', $Name, 'autostart')
+    Assert-Logon $Name $false 90
+    $null = Invoke-CLI @('reset', $Name, 'autostart-delay')
+    Assert-Logon $Name $false 0
+    Assert-Result ((Invoke-CLI @('get', $Name, 'autostart-delay')) -ceq '0s' -and
+        (Invoke-CLI @('export', $Name, '-')) -notmatch 'AutostartDelay') 'Zero delay must use the original XML format'
+    $null = Invoke-CLI @('set', $Name, 'autostart-delay', '30s')
+    Assert-Logon $Name $false 30
+    $null = Invoke-CLI @('set', $Name, 'autostart', 'true')
+    Assert-Logon $Name $true 30
+    $null = Invoke-CLI @('reset', $Name, 'autostart-delay')
+    Assert-Logon $Name $true 0
+    $null = Invoke-CLI @('set', $Name, 'autostart-delay', '60s')
+    Assert-Logon $Name $true 60
+    Assert-Result ((Get-Task $Name).Definition.Data -ceq $data) 'Trigger edits changed the process definition'
+
+    # Both the CLI timeout and the observation timeout are shorter than the logon delay.
+    $null = Invoke-CLI @('start', $Name)
+    $first = Wait-Observation $Name
+    $null = Invoke-CLI @('set', $Name, 'autostart-delay', '90s')
+    $status = Invoke-CLI @('status', '-j', $Name) | ConvertFrom-Json
+    Assert-Result ($status.autostart -and $status.autostartDelay -ceq '1m30s' -and
+        $status.runtime.configState -ceq 'applied' -and $status.runtime.changedKeys.Count -eq 0 -and
+        $status.runtime.processPid -eq $first.PID) 'Delay edit disrupted the running task or marked it pending'
+    [IO.File]::WriteAllText((Join-Path $scratch "$Name.release-$($first.PID)"), '')
+    $retry = Wait-Observation $Name 2
+    Assert-Result ($retry.Parent -eq $first.Parent) 'Automatic retry replaced the supervisor'
+    $null = Invoke-CLI @('restart', $Name)
+    $third = Wait-Observation $Name 3
+    $live = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($live.processPid -eq $third.PID -and $live.restartCount -eq 0 -and
+        $live.configState -ceq 'applied') 'Manual restart did not start a fresh instance'
+    $null = Invoke-CLI @('stop', $Name)
+    Remove-Demo $Name
+
+    $pending.Add($login)
+    $null = Invoke-CLI @('add', '--autostart-delay=60s', $login, '-a', $helper, '--', (Join-Path $scratch $login), '0', '0s')
+    Assert-Logon $login $true 60
+    Assert-Result ((Invoke-CLI @('get', $login, 'autostart-delay')) -ceq '1m') 'Delay read-back was not normalized'
+    $null = Invoke-CLI @('set', $login, 'autostart', 'false')
+    Assert-Logon $login $false 60
+    $null = Invoke-CLI @('start', $login)
+    $null = Wait-Observation $login
+    Wait-Ready $login
+    Remove-Demo $login
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

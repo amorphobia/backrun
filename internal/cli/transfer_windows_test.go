@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/scheduler"
@@ -50,7 +51,7 @@ func TestTransferOptions(t *testing.T) {
 
 func TestTransferOutput(t *testing.T) {
 	task := scheduler.Task{Name: "Demo", Command: `C:\backrun.exe`, Config: config.Config{
-		Executable: `C:\app.exe`, Arguments: []string{"private-arg", ""},
+		Executable: `C:\app.exe`, Arguments: []string{"private-arg", ""}, AutostartDelay: 30 * time.Second,
 		Environment: []config.EnvVar{{Name: "MODE", Value: "private-env"}},
 		Restart:     "on-failure", RestartMaxDelay: "2m", RestartLimit: "4", RestartResetAfter: "3m",
 	}}
@@ -61,7 +62,7 @@ func TestTransferOutput(t *testing.T) {
 	if strings.Contains(out.String(), "private") || !strings.Contains(out.String(), "MODE") || !strings.Contains(out.String(), task.Config.Executable) {
 		t.Fatalf("bad preview: %q", out.String())
 	}
-	for _, row := range []string{"最大延迟    2m", "重启上限    4 次", "稳定时长    3m"} {
+	for _, row := range []string{"登录自启    关闭，保留延迟 30 秒", "最大延迟    2m", "重启上限    4 次", "稳定时长    3m"} {
 		if !strings.Contains(out.String(), row) {
 			t.Errorf("preview missing %q: %s", row, out.String())
 		}

@@ -32,6 +32,7 @@ type definition struct {
 		Items []struct {
 			XMLName xml.Name
 			Enabled *bool
+			Delay   string
 			UserID  string `xml:"UserId"`
 		} `xml:",any"`
 	}
@@ -119,6 +120,10 @@ func parseDefinition(path, name, sid, taskXML, data string) (Task, error) {
 			return t, errors.New("触发器不属于当前用户")
 		}
 		c.Autostart = tr.Enabled == nil || *tr.Enabled
+		c.AutostartDelay, err = parseLogonDelay(tr.Delay)
+		if err != nil {
+			return t, err
+		}
 	}
 	return Task{Name: name, Command: a.Command, Config: c, HasLogon: len(d.Triggers.Items) == 1}, nil
 }

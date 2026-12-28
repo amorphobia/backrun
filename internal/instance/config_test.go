@@ -3,6 +3,7 @@ package instance
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
 )
@@ -16,7 +17,7 @@ func TestProcessSettings(t *testing.T) {
 		},
 	}
 	equivalent := config.Config{
-		Description: "new", Autostart: true,
+		Description: "new", Autostart: true, AutostartDelay: 90 * time.Second,
 		Executable: `D:\tools\worker.exe`, Arguments: []string{}, WorkingDirectory: `d:\Tools\.`,
 		Environment: []config.EnvVar{
 			{Name: "mode", Value: "prod"},

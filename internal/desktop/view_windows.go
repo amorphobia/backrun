@@ -371,11 +371,7 @@ func overview(c *ui.Context, task scheduler.Task, details *instance.Details) {
 	cfg := task.Config
 	property(c, "目标程序", cfg.Executable)
 	property(c, "工作目录", cfg.Directory())
-	auto := "关闭"
-	if cfg.Autostart {
-		auto = "开启"
-	}
-	property(c, "登录自启", auto)
+	property(c, "登录自启", cfg.AutostartText())
 	property(c, "重启策略", restartSummary(cfg))
 	ui.Divider(c)
 	property(c, "上次运行", cmp.Or(task.LastRun, "未知"))

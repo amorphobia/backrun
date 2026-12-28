@@ -53,7 +53,7 @@ func importTask(s importStore, name string, c config.Config, replace, dryRun boo
 	}
 	next := old
 	next.Config = c
-	next.HasLogon = c.Autostart
+	next.HasLogon = c.NeedsLogonTrigger()
 	if !dryRun {
 		err = s.Replace(old, next)
 	}

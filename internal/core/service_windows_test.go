@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/scheduler"
@@ -92,6 +93,30 @@ func TestEditedTask(t *testing.T) {
 		if got := editedTask(old, cfg); !reflect.DeepEqual(got, want) {
 			t.Errorf("edit %+v: got %+v, want %+v", tc, got, want)
 		}
+	}
+}
+
+func TestEditedTaskKeepsDisabledDelay(t *testing.T) {
+	original := scheduler.Task{Name: "Demo", State: "Ready"}
+	cfg := original.Config
+	cfg.AutostartDelay = time.Minute
+	saved := editedTask(original, cfg)
+	if !saved.HasLogon || saved.Config.Autostart {
+		t.Fatal("a preconfigured delay needs a disabled trigger")
+	}
+	cfg.Autostart = true
+	start := editedTask(saved, cfg)
+	if !start.HasLogon || !start.Config.Autostart || start.Config.AutostartDelay != time.Minute {
+		t.Fatal("lost the delay when enabling autostart")
+	}
+	cfg.Autostart = false
+	off := editedTask(start, cfg)
+	if !off.SameDefinition(saved) {
+		t.Fatal("turning off autostart dropped the trigger")
+	}
+	cfg.AutostartDelay = 0
+	if !editedTask(off, cfg).SameDefinition(original) {
+		t.Fatal("clearing a disabled delay left a trigger behind")
 	}
 }
 

@@ -197,9 +197,9 @@ func (s *Store) Create(t Task) error {
 	b.put(settings, "AllowHardTerminate", true)
 	b.put(settings, "Enabled", true)
 	b.put(def, "Data", data)
-	if t.Config.Autostart {
-		t.HasLogon = true
-		s.setLogon(&b, def, true)
+	t.HasLogon = t.Config.NeedsLogonTrigger()
+	if t.HasLogon {
+		s.setLogon(&b, def, t.Config)
 	}
 	exec := b.method(b.object(def, "Actions"), "Create", execAction)
 	b.put(exec, "Path", t.Command)
@@ -207,18 +207,26 @@ func (s *Store) Create(t Task) error {
 	return s.save(&b, def, t, taskCreate)
 }
 
-func (s *Store) setLogon(b *batch, def *ole.IDispatch, enabled bool) {
+func (s *Store) setLogon(b *batch, def *ole.IDispatch, c config.Config) {
 	col := b.object(def, "Triggers")
-	if b.number(col, "Count") != 0 {
-		if enabled {
-			b.put(b.object(col, "Item", 1), "Enabled", true)
-		} else {
+	exists := b.number(col, "Count") != 0
+	if !c.NeedsLogonTrigger() {
+		if exists {
 			b.call(col, "Remove", 1)
 		}
-	} else if enabled {
-		tr := b.method(col, "Create", logonTrigger)
+		return
+	}
+	var tr *ole.IDispatch
+	if exists {
+		tr = b.object(col, "Item", 1)
+	} else {
+		tr = b.method(col, "Create", logonTrigger)
 		b.put(tr, "UserId", s.sid)
-		b.put(tr, "Enabled", true)
+	}
+	// A disabled trigger keeps its delay without disabling manual starts.
+	b.put(tr, "Enabled", c.Autostart)
+	if exists || c.AutostartDelay != 0 {
+		b.put(tr, "Delay", "PT"+strings.ToUpper(config.FormatAutostartDelay(c.AutostartDelay)))
 	}
 }
 
@@ -328,13 +336,13 @@ func (s *Store) update(old, next Task, requireStopped bool) error {
 		b.put(action, "Path", next.Command)
 	}
 	a, c := old.Config, next.Config
-	if a.Autostart != c.Autostart || old.HasLogon != next.HasLogon {
-		s.setLogon(&b, def, c.Autostart)
+	if a.Autostart != c.Autostart || a.AutostartDelay != c.AutostartDelay || old.HasLogon != next.HasLogon {
+		s.setLogon(&b, def, c)
 	}
 	if a.Description != c.Description {
 		b.put(b.object(def, "RegistrationInfo"), "Description", c.Description)
 	}
-	a.Autostart, a.Description = c.Autostart, c.Description
+	a.Autostart, a.AutostartDelay, a.Description = c.Autostart, c.AutostartDelay, c.Description
 	if !sameConfig(a, c) {
 		data, err := config.Encode(c)
 		if err != nil {
