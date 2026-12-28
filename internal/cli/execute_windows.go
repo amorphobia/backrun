@@ -15,6 +15,7 @@ import (
 	"github.com/amorphobia/backrun/internal/core"
 	"github.com/amorphobia/backrun/internal/eventlog"
 	"github.com/amorphobia/backrun/internal/scheduler"
+	"github.com/amorphobia/backrun/internal/winargs"
 )
 
 type summary struct {
@@ -83,8 +84,12 @@ func printLog(out io.Writer, entries []eventlog.Entry, r Request) error {
 }
 
 func get(out io.Writer, c config.Config, key string) error {
-	if key == "env" {
+	switch key {
+	case "env":
 		return listEnv(out, c)
+	case "arguments":
+		_, err := fmt.Fprintln(out, winargs.Format(c.Arguments))
+		return err
 	}
 	if key != "" {
 		value, err := c.Get(key)
@@ -177,14 +182,20 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 			_, err = fmt.Fprintf(out, "已更新 %s 的环境变量配置\n", r.Name)
 			return err
 		}
-		var value *string
-		if r.Command == "set" {
-			value = &r.Value
+		if r.Key == "arguments" {
+			err = s.ConfigureArguments(r.Name, r.Config.Arguments)
+		} else {
+			var value *string
+			if r.Command == "set" {
+				value = &r.Value
+			}
+			err = s.Configure(r.Name, r.Key, value)
 		}
-		if err := s.Configure(r.Name, r.Key, value); err != nil {
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "已更新 %s 的 %s\n", r.Name, r.Key)
+		_, err = fmt.Fprintf(out, "已更新 %s 的 %s\n", r.Name, r.Key)
+		return err
 	case "start", "stop", "restart":
 		message, err := s.Control(r.Name, r.Command)
 		if err != nil {

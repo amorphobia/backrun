@@ -212,15 +212,81 @@ func TestInstanceOverview(t *testing.T) {
 		check("等待自动重启", "上轮启动", "00:01:05", "下次重启", "08:02:12")
 		delete(m.instances, tasks[1].Name)
 		tt.Frame()
-		check("运行实例", "未知")
+		check("运行实例", "配置状态", "未知")
 		if tt.HasText("下次重启") || tt.HasText("8877") {
 			t.Fatal("missing snapshot retained old details", tt.Texts())
 		}
 		tasks[1].State = "Ready"
 		m.setTasks(tasks, "")
 		tt.Frame()
-		if tt.HasText("运行实例") || tt.HasText("运行阶段") {
+		if tt.HasText("运行实例") || tt.HasText("运行阶段") || tt.HasText("配置状态") {
 			t.Fatal("stopped task showed instance details", tt.Texts())
 		}
+	}
+}
+
+func TestPendingConfig(t *testing.T) {
+	for _, modern := range []bool{true, false} {
+		m := newManager()
+		tasks := exampleTasks()
+		task := tasks[0]
+		m.setTasks(tasks, task.Name)
+		live := &instance.Details{
+			Phase: instance.Running, StartedAt: time.Now(), SupervisorPID: 1234,
+			ConfigState: instance.ConfigPending, ChangedKeys: []string{"arguments", "env"},
+			Version: "0.11.0", Revision: "abcdef0", VersionState: instance.VersionDifferent,
+		}
+		m.instances = map[string]*instance.Details{task.Name: live}
+		var actions []string
+		m.dispatch = func(action string, selected scheduler.Task) {
+			actions = append(actions, action+" "+selected.Name)
+		}
+		tt := ui.NewTester(func(c *ui.Context) { applyTheme(c, modern); m.content(c) }, 704, 380)
+		for _, label := range []string{"待重启（启动参数、环境变量）", "配置已保存，重启任务后生效", "立即重启", "与监管器版本不同", instance.CurrentBuildText()} {
+			if !tt.HasText(label) {
+				t.Fatalf("missing %q (modern %t): %v", label, modern, tt.Texts())
+			}
+		}
+		if len(actions) != 0 || tt.HasText("MODE") || tt.HasText("private-setting") || tt.HasText("Work Files") {
+			t.Fatal("unexpected action or sensitive details", actions, tt.Texts())
+		}
+		if err := tt.Click("立即重启"); err != nil || len(actions) != 1 || actions[0] != "restart "+task.Name {
+			t.Fatal("restart", err, actions)
+		}
+		if err := tt.Click(tasks[1].Name); err != nil {
+			t.Fatal(err)
+		}
+		if tt.HasText("重启任务后生效") || tt.HasText("立即重启") || tt.HasText("本地版本") {
+			t.Fatal("retained previous task's warning", tt.Texts())
+		}
+		m.setTasks(tasks, task.Name)
+		live.ConfigState, live.ChangedKeys = instance.ConfigApplied, []string{}
+		tt.Frame()
+		if !tt.HasText("已生效") || tt.HasText("立即重启") || tt.HasText("重启任务后生效") || !tt.HasText("本地版本") {
+			t.Fatal("applied configuration and different version are independent", tt.Texts())
+		}
+		live.VersionState, live.ConfigState = instance.VersionSame, instance.ConfigUnknown
+		tt.Frame()
+		if tt.HasText("本地版本") || tt.HasText("立即重启") || tt.HasText("已生效") || !tt.HasText("未知") {
+			t.Fatal("missing comparison is not a mismatch", tt.Texts())
+		}
+	}
+}
+
+func TestSaveWithUnknownInstance(t *testing.T) {
+	task := exampleTasks()[0]
+	d := editDialog{original: task, parent: newManager()}
+	cfg := task.Config
+	cfg.Description, cfg.Autostart = "更新说明", false
+	if strings.Contains(d.savedMessage(task.Name, cfg), "重启") {
+		t.Fatal("scheduler-only edit prompted a restart")
+	}
+	cfg.Arguments = []string{"private"}
+	if message := d.savedMessage(task.Name, cfg); !strings.Contains(message, "重启") || strings.Contains(message, "private") {
+		t.Fatal("unexpected save notice", message)
+	}
+	d.original.State = "Ready"
+	if strings.Contains(d.savedMessage(task.Name, cfg), "重启") {
+		t.Fatal("stopped task prompted a restart")
 	}
 }

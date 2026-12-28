@@ -1,7 +1,9 @@
 package desktop
 
 import (
+	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -66,6 +68,17 @@ func (d *editDialog) view(c *ui.Context) {
 	})
 }
 
+func (d *editDialog) savedMessage(name string, cfg config.Config) string {
+	// Older supervisors cannot report whether the saved settings match.
+	// Only advise on the edit we just made, without inferring a live diff.
+	live := d.parent.instances[name]
+	if d.original.Active() && (live == nil || live.ConfigState == instance.ConfigUnknown) &&
+		len(instance.ChangedKeys(d.original.Config, cfg)) > 0 {
+		return "已保存，重启“" + name + "”可应用本次修改"
+	}
+	return "已保存“" + name + "”"
+}
+
 func (d *editDialog) save() {
 	if d.saving || d.window.IsDestroyed() {
 		return
@@ -100,7 +113,7 @@ func (d *editDialog) save() {
 				return
 			}
 			d.window.Destroy()
-			d.parent.message = "已保存“" + name + "”"
+			d.parent.message = d.savedMessage(name, cfg)
 			d.parent.refresh(name)
 		})
 	}()

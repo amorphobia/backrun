@@ -170,6 +170,7 @@ func TestStatusWithoutSnapshot(t *testing.T) {
 		}
 		text := out.String()
 		if strings.Contains(text, "private") || !strings.Contains(text, "上次结果\t23 (0x00000017)") ||
+			strings.Contains(text, "配置状态\t未知") != task.Active() ||
 			strings.Contains(text, "运行实例\t未知") != task.Active() {
 			t.Error(text)
 		}
@@ -178,12 +179,14 @@ func TestStatusWithoutSnapshot(t *testing.T) {
 
 func TestInfoAndStatusRuntime(t *testing.T) {
 	task := scheduler.Task{Name: fmt.Sprintf("%s-%d", t.Name(), os.Getpid()), State: "Running"}
-	p := instance.Publish(task.Name)
+	p := instance.Publish(task.Name, task.Config)
 	if p == nil {
 		t.Fatal("could not publish test instance")
 	}
 	defer p.Close()
 	p.Started(1234)
+	task.Config.Arguments = []string{"private-argument"}
+	task.Config.Environment = []config.EnvVar{{Name: "PRIVATE_ENV", Value: "private-value"}}
 	for _, phase := range []string{instance.Running, instance.Handoff, instance.Waiting} {
 		switch phase {
 		case instance.Handoff:
@@ -203,6 +206,7 @@ func TestInfoAndStatusRuntime(t *testing.T) {
 			}
 			d := got.Runtime
 			if d == nil || got.State != "Running" || d.Phase != phase || d.SupervisorPID != uint32(os.Getpid()) ||
+				d.ConfigState != instance.ConfigPending || !slices.Equal(d.ChangedKeys, []string{"arguments", "env"}) ||
 				(d.ProcessPID != nil) != (phase == instance.Running) || (d.NextRestartAt != nil) != (phase == instance.Waiting) {
 				t.Fatalf("%s: %s", phase, out.String())
 			}
@@ -212,6 +216,7 @@ func TestInfoAndStatusRuntime(t *testing.T) {
 			}
 			text := out.String()
 			if !strings.Contains(text, d.PhaseText()) || !strings.Contains(text, d.BuildText()) ||
+				!strings.Contains(text, "待重启（启动参数、环境变量）") ||
 				strings.Contains(text, "目标进程") != (phase == instance.Running) ||
 				strings.Contains(text, "上轮时长") != (phase == instance.Waiting) ||
 				strings.Contains(text, "下次重启") != (phase == instance.Waiting) {

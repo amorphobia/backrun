@@ -183,6 +183,11 @@ func (m *manager) empty(c *ui.Context) {
 	})
 }
 
+func (m *manager) restartPending(task scheduler.Task) bool {
+	d := m.instances[task.Name]
+	return task.Active() && d != nil && d.ConfigState == instance.ConfigPending
+}
+
 func (m *manager) details(c *ui.Context, task scheduler.Task) {
 	t := c.Theme()
 	idle := m.busy == ""
@@ -199,15 +204,19 @@ func (m *manager) details(c *ui.Context, task scheduler.Task) {
 			}
 			ui.Spacer(c)
 			canRun := task.State == "Ready" || task.State == "Running" || task.State == "Queued"
+			restart := "重启"
+			if m.restartPending(task) {
+				restart = "立即重启"
+			}
 			for _, op := range []struct {
 				label, command string
 				enabled        bool
 			}{
 				{"启动", "start", canRun && !task.Active()},
 				{"停止", "stop", task.Active() && task.State != "Unknown"},
-				{"重启", "restart", canRun && task.Active()},
+				{restart, "restart", canRun && task.Active()},
 			} {
-				if ui.Button(c, op.label).Shrink(0).Width(58).Height(30).Disabled(!idle || !op.enabled).Clicked() {
+				if ui.Button(c, op.label).Shrink(0).MinWidth(58).Height(30).Disabled(!idle || !op.enabled).Clicked() {
 					m.dispatch(op.command, task)
 				}
 			}
@@ -264,6 +273,7 @@ func property(c *ui.Context, label, value string) {
 }
 
 func instanceOverview(c *ui.Context, d *instance.Details) {
+	property(c, "配置状态", d.ConfigText())
 	if d == nil {
 		property(c, "运行实例", "未知")
 		return
@@ -284,6 +294,9 @@ func instanceOverview(c *ui.Context, d *instance.Details) {
 	}
 	property(c, "自动重启", retries)
 	property(c, "当前监管器", fmt.Sprintf("PID %d · %s", d.SupervisorPID, d.BuildText()))
+	if d.VersionState == instance.VersionDifferent {
+		property(c, "本地版本", instance.CurrentBuildText()+" · 与监管器版本不同")
+	}
 }
 
 func overview(c *ui.Context, task scheduler.Task, details *instance.Details) {
@@ -409,6 +422,9 @@ func (m *manager) statusBar(c *ui.Context) {
 			ui.Text(c, fmt.Sprintf("%d 个任务    %d 个运行中", len(m.tasks), count)).FontSize(12).TextColor(t.TextMuted)
 			if len(m.warnings) > 0 && ui.Button(c, fmt.Sprintf("已跳过 %d 项", len(m.warnings))).Clicked() {
 				m.dispatch("warnings", scheduler.Task{})
+			}
+			if m.busy == "" && m.restartPending(m.current()) {
+				ui.Text(c, "配置已保存，重启任务后生效").FontSize(12).TextColor(t.Warning).Shrink(0)
 			}
 		}
 		text := cmp.Or(m.busy, m.message, "就绪")

@@ -13,7 +13,7 @@ import (
 
 // Run returns the initial process's exit code after its entire Job drains.
 func Run(name string, c config.Config, beforeRetry func() error) uint32 {
-	live := instance.Publish(name)
+	live := instance.Publish(name, c)
 	defer live.Close()
 	return run(c, newEvents(name), live, beforeRetry)
 }

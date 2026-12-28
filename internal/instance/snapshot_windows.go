@@ -10,7 +10,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/amorphobia/backrun/internal/version"
+	"github.com/amorphobia/backrun/internal/config"
 	"golang.org/x/sys/windows"
 )
 
@@ -33,7 +33,8 @@ func identity(name string) (*windows.SID, *uint16, error) {
 
 type snapshot struct {
 	Details
-	Created int64 // Supervisor creation time distinguishes reused PIDs.
+	Created      int64  // Supervisor creation time distinguishes reused PIDs.
+	Fingerprints []byte `json:"configV1,omitempty"`
 }
 
 type Publisher struct {
@@ -51,7 +52,7 @@ func created(process windows.Handle) int64 {
 }
 
 // Publish is best effort. A nil publisher is safe to use on every path.
-func Publish(name string) *Publisher {
+func Publish(name string, cfg config.Config) *Publisher {
 	sid, key, err := identity(name)
 	if err != nil {
 		return nil
@@ -84,10 +85,10 @@ func Publish(name string) *Publisher {
 		return nil
 	}
 	p := &Publisher{handle: h, view: view}
+	p.data.Details = currentBuild()
 	p.data.Created = created(windows.CurrentProcess())
 	p.data.SupervisorPID = windows.GetCurrentProcessId()
-	p.data.Version = version.Number
-	p.data.Revision, p.data.Modified = version.Revision()
+	p.data.Fingerprints = fingerprints(cfg)
 	return p
 }
 
@@ -154,12 +155,26 @@ func (p *Publisher) send() {
 
 // Read never creates an object. Only accept a snapshot owned by the current
 // user and published by a still-live supervisor.
-func Read(name string) *Details {
+func Read(name string, saved config.Config) *Details {
 	var page [pageSize]byte
 	if !readPage(name, &page) {
 		return nil
 	}
-	return decode(page[:])
+	s := decode(page[:])
+	if s == nil {
+		return nil
+	}
+	s.VersionState = s.compareVersion(currentBuild())
+	s.ChangedKeys = changes(s.Fingerprints, fingerprints(saved))
+	switch {
+	case s.ChangedKeys == nil:
+		s.ConfigState = ConfigUnknown
+	case len(s.ChangedKeys) == 0:
+		s.ConfigState = ConfigApplied
+	default:
+		s.ConfigState = ConfigPending
+	}
+	return &s.Details
 }
 
 // Release the mapping before parsing the data or checking process lifetime.
@@ -191,7 +206,7 @@ func readPage(name string, page *[pageSize]byte) bool {
 	return windows.ReadProcessMemory(windows.CurrentProcess(), view, &page[0], pageSize, &n) == nil && n == pageSize
 }
 
-func decode(page []byte) *Details {
+func decode(page []byte) *snapshot {
 	if len(page) != pageSize || binary.LittleEndian.Uint32(page) != crc32.ChecksumIEEE(page[4:]) {
 		return nil
 	}
@@ -227,5 +242,5 @@ func decode(page []byte) *Details {
 	if s.Phase != Waiting {
 		s.UptimeSeconds = max(0, int64(time.Since(s.StartedAt)/time.Second))
 	}
-	return &s.Details
+	return &s
 }

@@ -69,12 +69,18 @@ func runtimeText(t scheduler.Task, d *instance.Details, sep string) string {
 	if d == nil {
 		if t.Active() {
 			row("运行实例", "未知")
+			row("配置状态", "未知")
 		}
 		return b.String()
 	}
 	row("运行阶段", d.PhaseText())
 	row("监管进程", fmt.Sprintf("PID %d", d.SupervisorPID))
 	row("监管版本", singleLine(d.BuildText()))
+	if d.VersionState == instance.VersionDifferent {
+		row("当前版本", singleLine(instance.CurrentBuildText()))
+		row("版本状态", "运行中的监管器版本不同")
+	}
+	row("配置状态", d.ConfigText())
 	if d.ProcessPID != nil {
 		row("目标进程", fmt.Sprintf("PID %d", *d.ProcessPID))
 	}

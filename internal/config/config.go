@@ -87,6 +87,16 @@ func (c Config) Delay() time.Duration {
 	return d
 }
 
+// ValidateArguments checks the target's argument list without requiring an executable.
+func ValidateArguments(args []string) error {
+	for _, arg := range args {
+		if !validText(arg) {
+			return errors.New("目标参数含有 XML 不支持的字符")
+		}
+	}
+	return nil
+}
+
 func (c Config) Validate() error {
 	if c.Executable == "" {
 		return errors.New("缺少目标程序路径")
@@ -99,10 +109,8 @@ func (c Config) Validate() error {
 			return errors.New("配置中的路径必须是有效的绝对路径")
 		}
 	}
-	for _, a := range c.Arguments {
-		if !validText(a) {
-			return errors.New("目标参数含有 XML 不支持的字符")
-		}
+	if err := ValidateArguments(c.Arguments); err != nil {
+		return err
 	}
 	if err := validateEnvironment(c.Environment); err != nil {
 		return err
@@ -135,7 +143,7 @@ func streamSetting(key, path string) Setting {
 	return Setting{key, value, strings.EqualFold(value, "NUL") || strings.EqualFold(value, "\\\\.\\NUL")}
 }
 
-// Settings lists scalar keys only, in help order. Compare effective
+// Settings lists optional scalar keys only, in help order. Compare effective
 // values while preserving the saved spelling for single-key queries.
 func (c Config) Settings() []Setting {
 	defaults := Config{Executable: c.Executable}
@@ -153,6 +161,9 @@ func (c Config) Settings() []Setting {
 }
 
 func (c Config) Get(key string) (string, error) {
+	if key == "executable" {
+		return c.Executable, nil
+	}
 	for _, s := range c.Settings() {
 		if s.Key == key {
 			return s.Value, nil
@@ -176,7 +187,10 @@ func (c Config) With(key string, value *string) (Config, error) {
 			return c, errors.New("autostart 仅支持 true 或 false")
 		}
 		c.Autostart = s == "true"
-	case "working-directory", "stdin", "stdout", "stderr":
+	case "executable", "working-directory", "stdin", "stdout", "stderr":
+		if key == "executable" && value == nil {
+			return c, errors.New("executable 是必填项，不能重置")
+		}
 		if value != nil {
 			path, err := absolute(s)
 			if err != nil {
@@ -184,7 +198,10 @@ func (c Config) With(key string, value *string) (Config, error) {
 			}
 			s = path
 		}
-		target := map[string]*string{"working-directory": &c.WorkingDirectory, "stdin": &c.Stdin, "stdout": &c.Stdout, "stderr": &c.Stderr}
+		target := map[string]*string{
+			"executable": &c.Executable, "working-directory": &c.WorkingDirectory,
+			"stdin": &c.Stdin, "stdout": &c.Stdout, "stderr": &c.Stderr,
+		}
 		*target[key] = s
 	case "restart", "restart-delay":
 		if value != nil && s == "" {

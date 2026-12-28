@@ -31,6 +31,8 @@ const (
 )
 
 const settings = `配置项
+  executable         目标程序路径，必填，不能重置
+  arguments          目标程序启动参数，默认无参数
   description        任务说明，默认空
   autostart          true / false，默认 false
   working-directory  默认使用目标程序所在目录
@@ -94,7 +96,8 @@ var commands = []commandHelp{
 		detail: `显示已保存的配置（含默认值）、调度器状态、当前实例详情、上次运行结果和注册路径。
 文本和 JSON 均完整显示启动参数及任务环境变量的操作、名称和原值，分享前请检查敏感信息。
 expand 保留未展开的模板。unset 没有值，JSON 中的 value 为 null。
-运行中的实例可能仍使用旧配置。无法读取实例详情时显示未知。` + jsonPlacement,
+配置状态列出待重启的配置项名称。运行中的监管器与当前程序版本不同会单独提示。
+无法读取实例详情时显示未知。` + jsonPlacement,
 		example: "info 本地服务\n  backrun info 本地服务 -j",
 		options: []option{jsonOption.withDescription("输出单个 JSON 对象，启动参数为字符串数组")},
 	},
@@ -103,7 +106,8 @@ expand 保留未展开的模板。unset 没有值，JSON 中的 value 为 null�
 		detail: `显示调度器状态、登录自启、上次运行时间和结果。
 Running 包括首进程运行、后继进程运行和等待自动重启。
 实例详情包括当前阶段、监管器版本、进程 ID、运行时长和自动重启次数。
-旧版监管器不提供实例详情。无法读取时显示未知。` + jsonPlacement,
+配置状态列出待重启的配置项名称，不显示启动参数、环境变量名或值。
+运行中的监管器与当前程序版本不同会单独提示。无法比较时配置状态显示未知。` + jsonPlacement,
 		example: "status 本地服务\n  backrun status 本地服务 -j\n  backrun status --json -- -worker",
 		options: []option{jsonOption.withDescription("输出单个 JSON 对象，实例详情位于 runtime 字段")},
 	},
@@ -138,24 +142,30 @@ Running 包括首进程运行、后继进程运行和等待自动重启。
 	},
 	{
 		name: "get", usage: "<name> [<key> [<variable>]]", summary: "列出非默认配置或读取单项值",
-		detail: `省略 key 时，每行输出一个非默认配置项，全部为默认值时无输出。
+		detail: `省略 key 时逐行列出非默认配置，省略程序路径和启动参数，全部为默认值时无输出。
 指定普通配置项时输出已保存的值或默认值。运行中的监管器可能仍使用旧配置。
+get <name> executable 输出目标程序的绝对路径。
+get <name> arguments 按 Windows 命令行规则输出参数，无参数时输出空行。
 get <name> env 仅列出变量名和操作（set、expand、unset）。
 get <name> env NAME 显示未展开的原值。已屏蔽或未配置时返回错误。
 
 ` + settings,
-		example: "get 本地服务\n  backrun get 本地服务 restart\n  backrun get 本地服务 env MODE",
+		example: "get 本地服务\n  backrun get 本地服务 arguments\n  backrun get 本地服务 env MODE",
 	},
 	{
 		name: "set", usage: "<name> <key> <value>", summary: "设置一个配置项",
 		detail: `相对路径按调用目录解析。进程、环境和重启配置在下次启动监管器时生效。
-每次只更新一个变量，名称忽略大小写。规则以明文保存，请勿放入凭据。
+set <name> executable <path> 更换目标程序，保留参数和显式指定的工作目录。
+set <name> arguments -- [<parameters...>] 整组替换启动参数，-- 后无参数时清空。
+启动参数和环境变量以明文保存，请勿放入凭据。一次可更新一个变量，名称忽略大小写。
   env NAME=VALUE         设置字面值，NAME= 表示空值
   env-expand NAME=VALUE  从原始继承环境展开一次 %变量名%，未定义的引用保留原文
   unset-env NAME         让目标程序看不到该变量
 
 ` + settings,
-		example: `set 本地服务 restart on-failure
+		example: `set 本地服务 executable D:\Tools\worker.exe
+  backrun set 本地服务 arguments -- --config "D:\Config A\app.toml"
+  backrun set 本地服务 restart on-failure
   backrun set 本地服务 env MODE=prod
   backrun set 本地服务 env-expand 'PATH=D:\Tools\bin;%PATH%'
   backrun set 本地服务 unset-env HTTP_PROXY`,
@@ -163,11 +173,12 @@ get <name> env NAME 显示未展开的原值。已屏蔽或未配置时返回错
 	{
 		name: "reset", usage: "<name> <key> [<variable>]", summary: "重置配置项或环境变量规则",
 		detail: `重置标准流只解除重定向，保留用户文件。需要立即应用时请执行 restart。
+reset <name> arguments 清空全部启动参数。
 reset <name> env NAME 撤销指定变量的规则，恢复继承。
 reset <name> env 撤销此任务的全部环境变量规则。
 
 ` + settings,
-		example: "reset 本地服务 stderr\n  backrun reset 本地服务 env HTTP_PROXY",
+		example: "reset 本地服务 arguments\n  backrun reset 本地服务 stderr\n  backrun reset 本地服务 env HTTP_PROXY",
 	},
 	{
 		name: "export", usage: "<name> <file|-> [options]", summary: "导出单个任务的 Backrun XML",

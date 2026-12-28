@@ -5,7 +5,7 @@ import "runtime/debug"
 
 // Tagged builds set Number with the same linker flag for the resource
 // generator and the executable. Local and master builds use this default.
-var Number = "0.11.0"
+var Number = "0.12.0"
 
 // Revision reads the Go build stamp. Source archives and builds made with
 // -buildvcs=false can lack it. Never look for Git on the user's machine.

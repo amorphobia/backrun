@@ -11,5 +11,5 @@ func Runtime(t scheduler.Task) *instance.Details {
 	if !t.Active() {
 		return nil
 	}
-	return instance.Read(t.Name)
+	return instance.Read(t.Name, t.Config)
 }

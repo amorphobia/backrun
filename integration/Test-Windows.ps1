@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -962,6 +962,86 @@ function Test-T22([string] $Name) {
         Assert-Result ($stopped.state -ceq 'Ready' -and $null -eq $stopped.runtime) "$command retained runtime after stop"
     }
     Assert-Result ((Get-Task $Name).Xml -ceq $before) 'Runtime changed the task definition'
+    Remove-Demo $Name
+}
+
+function Test-T23([string] $Name) {
+    # Only query from the differently versioned CLI. Keep the registered supervisor untouched.
+    $other = Join-Path $scratch 'T23 version.exe'
+    & go -C $PSScriptRoot build -ldflags '-X=github.com/amorphobia/backrun/internal/version.Number=0.0.0-test' -o $other ..
+    Assert-Result ($LASTEXITCODE -eq 0) 'Could not build the alternate query program'
+    $alternate = 'target\T23 alternate.exe'
+    Copy-Item -LiteralPath $helper -Destination (Join-Path $scratch $alternate)
+    $base = @((Join-Path $scratch $Name), '23', '0s')
+    $initial = @('--probe-runtime', 'private-original-23')
+    $edited = @('--probe-runtime', 'private-edited-23', '', 'two words', 'a"b', '--help', '--')
+    New-Demo $Name -Code 23 -Extra $initial
+    $null = Invoke-CLI @('set', $Name, 'restart', 'on-failure')
+    $null = Invoke-CLI @('set', $Name, 'restart-delay', '1s')
+    $null = Invoke-CLI @('start', $Name)
+    $first = Wait-Observation $Name
+    $live = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($live.configState -ceq 'applied' -and $live.changedKeys -is [array] -and $live.changedKeys.Count -eq 0 -and
+        $live.versionState -cin 'same', 'unknown') 'Unexpected initial configuration or build comparison'
+    $otherView = (Invoke-CLI @('info', $Name, '-j') -Program $other | ConvertFrom-Json).runtime
+    Assert-Result ($otherView.versionState -ceq 'different' -and $otherView.configState -ceq 'applied' -and
+        $otherView.supervisorPid -eq $first.Parent) 'Different CLI version changed the configuration comparison'
+
+    $null = Invoke-CLI @('set', $Name, 'description', 'T23 metadata')
+    $null = Invoke-CLI @('set', $Name, 'autostart', 'true')
+    $null = Invoke-CLI @('set', $Name, 'restart-delay', '1000ms')
+    $null = Invoke-CLI @('set', $Name, 'working-directory', (Split-Path $helper))
+    $meta = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($meta.configState -ceq 'applied' -and $meta.changedKeys.Count -eq 0 -and
+        $meta.processPid -eq $first.PID) 'Metadata or equivalent settings marked the running configuration as changed'
+    $null = Invoke-CLI @('reset', $Name, 'autostart')
+
+    $null = Invoke-CLI @('set', $Name, 'executable', $alternate)
+    Assert-Result ((Invoke-CLI @('get', $Name, 'executable')) -ceq (Join-Path $scratch $alternate)) 'Relative executable not resolved'
+    $null = Invoke-CLI @('reset', $Name, 'executable') -Fail
+    $null = Invoke-CLI (@('set', $Name, 'arguments', '--') + $base + $edited)
+    $line = Invoke-CLI @('get', $Name, 'arguments')
+    Assert-Result ($line.EndsWith(' --probe-runtime private-edited-23 "" "two words" a\"b --help --')) 'Lost Windows argument boundaries'
+    $null = Invoke-CLI @('set', $Name, 'env', 'BACKRUN_T23_PRIVATE=private-value-23')
+    $null = Invoke-CLI @('set', $Name, 'working-directory', '.')
+    $json = Invoke-CLI @('status', '-j', $Name)
+    $text = Invoke-CLI @('status', $Name)
+    Assert-Result (($json + $text) -notmatch 'private-|BACKRUN_T23_PRIVATE|T23 alternate') 'Status disclosed a configuration value or variable name'
+    $saved = Invoke-CLI @('info', $Name, '--json') | ConvertFrom-Json
+    foreach ($runtime in (ConvertFrom-Json -InputObject $json).runtime, $saved.runtime) {
+        $keys = ($runtime.changedKeys | Sort-Object) -join ','
+        Assert-Result ($runtime.configState -ceq 'pending' -and $runtime.processPid -eq $first.PID -and
+            $runtime.supervisorPid -eq $first.Parent -and $keys -ceq 'arguments,env,executable,working-directory') 'Expected only changed keys without a restart'
+    }
+
+    $null = Invoke-CLI @('set', $Name, 'executable', $helper)
+    $null = Invoke-CLI @('reset', $Name, 'working-directory')
+    $null = Invoke-CLI @('reset', $Name, 'env')
+    $null = Invoke-CLI (@('set', $Name, 'arguments', '--') + $base + $initial)
+    $restored = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($restored.configState -ceq 'applied' -and $restored.changedKeys.Count -eq 0 -and
+        $restored.processPid -eq $first.PID) 'Restoring the initial settings did not clear the pending state'
+
+    # Automatic retries reuse the supervisor's first configuration. An explicit restart reads the edit.
+    $null = Invoke-CLI (@('set', $Name, 'arguments', '--') + $base + $edited)
+    [IO.File]::WriteAllText((Join-Path $scratch "$Name.release-$($first.PID)"), '')
+    $second = Wait-Observation $Name 2
+    $retry = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($retry.supervisorPid -eq $first.Parent -and $retry.processPid -eq $second.PID -and $retry.restartCount -eq 1 -and
+        $retry.configState -ceq 'pending' -and ($retry.changedKeys -join ',') -ceq 'arguments' -and
+        ($second.Arguments -join ',') -ceq ($initial -join ',')) 'Automatic retry lost the original configuration'
+    $null = Invoke-CLI @('restart', $Name)
+    $third = Wait-Observation $Name 3
+    $applied = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($applied.processPid -eq $third.PID -and $applied.restartCount -eq 0 -and
+        $applied.configState -ceq 'applied' -and $applied.changedKeys.Count -eq 0 -and
+        (ConvertTo-Json -InputObject $third.Arguments) -ceq (ConvertTo-Json -InputObject $edited)) 'Explicit restart did not apply edited arguments'
+    $null = Invoke-CLI @('stop', $Name)
+    $null = Invoke-CLI @('reset', $Name, 'arguments')
+    Assert-Result ((Invoke-CLI @('get', $Name, 'arguments')) -ceq '') 'Reset did not clear arguments'
+    $null = Invoke-CLI @('set', $Name, 'arguments', '--', 'test')
+    $null = Invoke-CLI @('set', $Name, 'arguments', '--')
+    Assert-Result ((Invoke-CLI @('info', '-j', $Name) | ConvertFrom-Json).arguments.Count -eq 0) 'Empty replacement left arguments'
     Remove-Demo $Name
 }
 

@@ -19,6 +19,10 @@ func TestGet(t *testing.T) {
 		}
 	}
 	check("", "")
+	check("executable", "C:\\bin\\app.exe\n")
+	check("arguments", "private\n")
+	c.Arguments = []string{"", "two words", "--help", "中文"}
+	check("arguments", `"" "two words" --help 中文`+"\n")
 	check("restart", "never\n")
 	check("description", "\n")
 	c.Description = "本地服务"
@@ -31,6 +35,7 @@ func TestGet(t *testing.T) {
 	check("restart-delay", "1500ms\n")
 
 	c = config.Config{Executable: c.Executable, Description: "一\n二\t三", Restart: "never", RestartDelay: "1s"}
+	check("arguments", "\n")
 	check("", "description\t\"一\\n二\\t三\"\nrestart-delay\t1s\n")
 	check("description", "一\n二\t三\n")
 }
@@ -39,7 +44,7 @@ func TestGetWriteError(t *testing.T) {
 	r, w := io.Pipe()
 	defer w.Close()
 	r.Close()
-	for _, key := range []string{"", "autostart"} {
+	for _, key := range []string{"", "autostart", "executable", "arguments"} {
 		if err := get(w, config.Config{Autostart: true}, key); !errors.Is(err, io.ErrClosedPipe) {
 			t.Errorf("get %q on closed pipe returned %v", key, err)
 		}

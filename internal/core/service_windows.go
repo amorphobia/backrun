@@ -115,6 +115,17 @@ func (s *Service) Configure(name, key string, value *string) error {
 	return s.Update(old, next)
 }
 
+// ConfigureArguments replaces the saved list without parsing a command line.
+func (s *Service) ConfigureArguments(name string, args []string) error {
+	old, err := s.Get(name)
+	if err != nil {
+		return err
+	}
+	cfg := old.Config
+	cfg.Arguments = args
+	return s.SaveConfig(old, cfg)
+}
+
 // ConfigureEnv edits the saved rules only. Resetting a rule restores
 // inheritance, while an Unset rule hides the variable from the target.
 func (s *Service) ConfigureEnv(name string, rule config.EnvVar, reset bool) error {

@@ -52,6 +52,10 @@ func TestParseCommands(t *testing.T) {
 		{[]string{"info", name}, Request{Command: "info", Name: name}},
 		{[]string{"get", name}, Request{Command: "get", Name: name}},
 		{[]string{"get", name, "restart"}, Request{Command: "get", Name: name, Key: "restart"}},
+		{[]string{"get", name, "executable"}, Request{Command: "get", Name: name, Key: "executable"}},
+		{[]string{"get", name, "arguments"}, Request{Command: "get", Name: name, Key: "arguments"}},
+		{[]string{"set", name, "executable", `.\工具 A\app.exe`}, Request{Command: "set", Name: name, Key: "executable", Value: `.\工具 A\app.exe`}},
+		{[]string{"reset", name, "arguments"}, Request{Command: "reset", Name: name, Key: "arguments"}},
 		{[]string{"set", name, "description", "  中文 & <  "}, Request{Command: "set", Name: name, Key: "description", Value: "  中文 & <  "}},
 		{[]string{"set", name, "description", ""}, Request{Command: "set", Name: name, Key: "description"}},
 		{[]string{"reset", name, "stderr"}, Request{Command: "reset", Name: name, Key: "stderr"}},
@@ -108,6 +112,17 @@ func TestParseAdd(t *testing.T) {
 		got, err := Parse(input)
 		if err != nil || got.Command != "add" || got.Name != "服务 A" || got.JSON || got.Help ||
 			got.Config.Executable != exe || !slices.Equal(got.Config.Arguments, args) {
+			t.Errorf("Parse(%q) = %#v, %v", input, got, err)
+		}
+	}
+}
+
+func TestSetArguments(t *testing.T) {
+	for _, args := range [][]string{nil, {""}, {"--help", "-h", "-j", "--", "", "  ", `x"y`, `a b\`, "中文", "a\r\nb"}} {
+		input := append([]string{"set", "--", "-worker", "arguments", "--"}, args...)
+		got, err := Parse(input)
+		if err != nil || got.Command != "set" || got.Name != "-worker" || got.Key != "arguments" || got.Help ||
+			!slices.Equal(got.Config.Arguments, args) {
 			t.Errorf("Parse(%q) = %#v, %v", input, got, err)
 		}
 	}
@@ -263,6 +278,9 @@ func TestParseInvalid(t *testing.T) {
 		{"get"}, {"get", ""}, {"get", "../x"}, {"get", "x", ""}, {"get", "x", "restart", "extra"},
 		{"set", "x", "stdout"}, {"reset", "x"}, {"reset", "x", "stderr", "path"},
 		{"get", "x", "unknown"}, {"set", "x", "args", "arg"}, {"reset", "x", "unknown"},
+		{"get", "x", "arguments", "extra"}, {"reset", "x", "arguments", "--"}, {"reset", "x", "executable"},
+		{"set", "x", "arguments"}, {"set", "x", "arguments", "value"}, {"set", "x", "arguments", "--", "a\x00b"},
+		{"set", "x", "executable", ""}, {"set", "x", "executable", "x.exe", "--", "extra"},
 		{"set", "x", "restart-delay", "0s"}, {"set", "x", "autostart", "yes"},
 		{"run"}, {"stop", ""}, {"restart", "x", "y"}, {"status", " x"}, {"remove", `a\b`},
 	} {

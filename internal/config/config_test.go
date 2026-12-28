@@ -54,6 +54,36 @@ func TestNewResolvesOnlyFilePaths(t *testing.T) {
 	}
 }
 
+func TestChangeExecutable(t *testing.T) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := `.\工具 A\worker.exe`
+	want := filepath.Join(cwd, "工具 A", "worker.exe")
+	for _, dir := range []string{"", `C:\old`} {
+		c := Config{Executable: `C:\old\app.exe`, WorkingDirectory: dir, Arguments: []string{"", "-t"},
+			Environment: []EnvVar{{Name: "MODE", Value: "test"}}, Autostart: true, Restart: "always"}
+		next, err := c.With("executable", &path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Executable = want
+		if !reflect.DeepEqual(c, next) {
+			t.Fatalf("unexpected configuration: %+v", next)
+		}
+		if dir == "" {
+			dir = filepath.Dir(want)
+		}
+		if next.Directory() != dir {
+			t.Errorf("working directory = %q, want %q", next.Directory(), dir)
+		}
+		if _, err := next.With("executable", nil); err == nil {
+			t.Fatal("reset mandatory executable")
+		}
+	}
+}
+
 func TestSetAndReset(t *testing.T) {
 	base := Config{Executable: `C:\bin\工具.exe`, Arguments: []string{"", "x y"}}
 	settings := []struct{ key, fallback, override string }{

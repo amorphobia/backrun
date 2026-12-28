@@ -124,11 +124,18 @@ func (r *Request) parseSetting(args []string) error {
 	if r.Command == "get" && len(args) == 0 {
 		return nil
 	}
-	if len(args) == 0 || len(args) > 2 {
+	if len(args) == 0 {
 		return fmt.Errorf("%s 的参数不正确", r.Command)
 	}
 	r.Key = args[0]
 	if r.Command == "set" {
+		if r.Key == "arguments" {
+			if len(args) < 2 || args[1] != "--" {
+				return errors.New("请在 arguments 后使用 -- 分隔目标程序的参数")
+			}
+			r.Config.Arguments = args[2:]
+			return config.ValidateArguments(r.Config.Arguments)
+		}
 		if len(args) != 2 {
 			return errors.New("请指定配置项和值")
 		}
@@ -141,7 +148,7 @@ func (r *Request) parseSetting(args []string) error {
 		_, err := (config.Config{}).With(r.Key, &r.Value)
 		return err
 	}
-	if r.Key == "env" {
+	if r.Key == "env" && len(args) <= 2 {
 		if len(args) == 2 {
 			r.Env.Name = args[1]
 			return config.ValidateEnvName(r.Env.Name)
@@ -150,6 +157,13 @@ func (r *Request) parseSetting(args []string) error {
 	}
 	if len(args) != 1 {
 		return fmt.Errorf("%s 的参数不正确", r.Command)
+	}
+	if r.Key == "arguments" {
+		return nil
+	}
+	if r.Command == "reset" {
+		_, err := (config.Config{}).With(r.Key, nil)
+		return err
 	}
 	_, err := (config.Config{}).Get(r.Key)
 	return err
