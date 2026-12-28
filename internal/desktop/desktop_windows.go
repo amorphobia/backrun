@@ -165,9 +165,15 @@ func (m *manager) perform(action string, t scheduler.Task) {
 			}
 		}
 	case "add":
-		m.openEditor("新建任务", scheduler.Task{}, newTaskEditor("", config.Config{}))
+		m.openEditor(action, "新建任务", scheduler.Task{}, newTaskEditor("", config.Config{}))
 	case "edit":
-		m.openEditor("编辑任务 · "+t.Name, t, newTaskEditor(t.Name, t.Config))
+		m.openEditor(action, "编辑任务 · "+t.Name, t, newTaskEditor(t.Name, t.Config))
+	case "copy":
+		m.openEditor(action, "复制任务 · "+t.Name, t, newTaskEditor("", core.CopyConfig(t)))
+	case "rename":
+		if t.RequireStopped() == nil {
+			m.openEditor(action, "重命名任务", t, nil)
+		}
 	case "import":
 		m.importXML()
 	case "export":
@@ -278,7 +284,7 @@ func (m *manager) importXML() {
 				showError(m.window, "读取导入文件", err)
 				return
 			}
-			m.openEditor("导入任务 · 请核对配置", scheduler.Task{}, newImportEditor(name, cfg))
+			m.openEditor("add", "导入任务 · 请核对配置", scheduler.Task{}, newImportEditor(name, cfg))
 		})
 	}()
 }

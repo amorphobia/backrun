@@ -39,6 +39,21 @@ func ValidateName(name string) error {
 	return nil
 }
 
+// ValidateNewName checks the source and destination of a copy or rename.
+// Task Scheduler does not distinguish names by case.
+func ValidateNewName(name, newName string) error {
+	if err := ValidateName(name); err != nil {
+		return err
+	}
+	if err := ValidateName(newName); err != nil {
+		return fmt.Errorf("新名称: %w", err)
+	}
+	if strings.EqualFold(name, newName) {
+		return errors.New("新任务名不能与原任务名相同或仅大小写不同")
+	}
+	return nil
+}
+
 func validText(s string) bool {
 	return utf8.ValidString(s) && strings.IndexFunc(s, func(r rune) bool {
 		return (r < 0x20 && r != '\t' && r != '\n' && r != '\r') || r == 0xfffe || r == 0xffff

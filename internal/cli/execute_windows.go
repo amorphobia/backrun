@@ -233,6 +233,18 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "已注册 %s\n", r.Name)
+	case "copy":
+		if err := s.Copy(r.Name, r.NewName, r.Config.Autostart); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "已将任务 %s 复制为 %s，启动前请核对副本的工作目录和文件路径\n", r.Name, r.NewName)
+		return err
+	case "rename":
+		if err := s.Rename(r.Name, r.NewName); err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "已将任务 %s 重命名为 %s\n", r.Name, r.NewName)
+		return err
 	case "remove":
 		if err := s.Remove(r.Name); err != nil {
 			return err

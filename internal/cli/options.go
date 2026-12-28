@@ -41,6 +41,8 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 		case helpOption.long:
 			r.Help = true
 			return nil
+		case autostartOption.long:
+			r.Config.Autostart = true
 		case "--force":
 			r.Force = true
 		case "--replace":
@@ -108,6 +110,12 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 		}
 		r.Name = operands[0]
 		return config.ValidateName(r.Name)
+	case "copy", "rename":
+		if len(operands) != 2 {
+			return fmt.Errorf("%s 需要原任务名和新任务名", r.Command)
+		}
+		r.Name, r.NewName = operands[0], operands[1]
+		return config.ValidateNewName(r.Name, r.NewName)
 	case "export":
 		if len(operands) != 2 {
 			return errors.New("请指定要导出的任务名和 XML 文件路径或 -")

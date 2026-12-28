@@ -223,6 +223,15 @@ func (s *Store) setLogon(b *batch, def *ole.IDispatch, enabled bool) {
 }
 
 func (s *Store) save(b *batch, def *ole.IDispatch, t Task, flags int) error {
+	if err := s.register(b, def, t, flags); err != nil {
+		return err
+	}
+	return s.verifySaved(t, flags)
+}
+
+// Keep registration and verification distinct. A failed TASK_CREATE may mean
+// another task owns the name, so a rename must never roll back that failure.
+func (s *Store) register(b *batch, def *ole.IDispatch, t Task, flags int) error {
 	if b.err != nil {
 		return b.err
 	}
@@ -237,12 +246,20 @@ func (s *Store) save(b *batch, def *ole.IDispatch, t Task, flags int) error {
 		}
 		return fmt.Errorf("注册任务 %q: %w", t.Name, b.err)
 	}
+	return nil
+}
+
+func (s *Store) verifySaved(t Task, flags int) error {
 	check, err := s.Get(t.Name)
 	if err != nil {
 		return fmt.Errorf("已注册，回读失败: %w", err)
 	}
 	if !check.SameDefinition(t) {
 		return fmt.Errorf("任务 %q 回读配置不一致，请检查任务定义", t.Name)
+	}
+	// Only a rename carries the original scheduler state into TASK_CREATE.
+	if flags == taskCreate && t.State != "" && (check.State != t.State || check.RequireStopped() != nil) {
+		return fmt.Errorf("新任务 %q 的状态与原任务不符", t.Name)
 	}
 	// CLI, GUI, import and repair all pass through this read-back check.
 	// Previews and unchanged configurations never reach this point.
@@ -284,7 +301,7 @@ func (s *Store) Replace(old, next Task) error {
 // Re-read before changing the task, preserving unrelated scheduler properties.
 func (s *Store) update(old, next Task, requireStopped bool) error {
 	if old.Name != next.Name {
-		return errors.New("不支持重命名")
+		return errors.New("更新配置不能更改名称，请使用 rename")
 	}
 	if err := next.Config.Validate(); err != nil {
 		return err
@@ -377,7 +394,7 @@ func (s *Store) remove(name string, expected *Task) error {
 	if err := t.RequireStopped(); err != nil {
 		return err
 	}
-	if expected != nil && !t.SameDefinition(*expected) {
+	if expected != nil && (!t.SameDefinition(*expected) || (expected.State == "Disabled") != (t.State == "Disabled")) {
 		return errors.New("任务已被其他进程修改，请刷新后重试")
 	}
 	b.call(s.folder, "DeleteTask", t.Name, 0)

@@ -28,6 +28,17 @@ func TestValidateName(t *testing.T) {
 	}
 }
 
+func TestValidateNewName(t *testing.T) {
+	for _, pair := range [][2]string{{"", "new"}, {"old", "NUL"}, {"demo", "demo"}, {"任务 A", "任务 a"}} {
+		if err := ValidateNewName(pair[0], pair[1]); err == nil {
+			t.Errorf("accepted invalid names %q", pair)
+		}
+	}
+	if err := ValidateNewName("旧名称", "-新名称 1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNewResolvesOnlyFilePaths(t *testing.T) {
 	cwd, err := os.Getwd()
 	if err != nil {

@@ -2,6 +2,15 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-28 0.15 任务复制与重命名
+
+- 基于 `85179e9` 执行 `go generate .` 并构建。CLI 和 Windows 文件版本均为 `0.15.0`，文件大小为 12,777,984 字节，SHA-256 为 `4cdc51b076a40a6960a0c55e349d3ac4722067bb8cac7ba1bdb63a4722222fcc`。从最终源码重新构建得到相同哈希，更新程序文件后原有 6 个 Backrun 实例均继续运行。
+- 全量 Go 测试、`go vet ./...`、`go vet ./assets/generate.go` 及 cli、config、core、scheduler、desktop 的竞态检测通过。单元测试模拟回读失败、删除原任务失败、原任务消失和副本被改动或启动时的回滚行为。
+- [T02](scripts/Test-Terminal.ps1) 验证三种终端、22 个子命令的三种帮助写法与参数错误。Windows PowerShell 5.1 重定向错误时仍保留 Shell 格式。
+- Windows 11 普通账户下的 [T03、T13、T16、T19、T21、T26](integration/Test-Windows.ps1) 通过。首轮并行运行调度器测试时，T03 的两次全局列表快照不同，单独复跑通过。此后将该断言改为验证两种 JSON 选项均返回数组，且各自唯一的测试任务条目一致，复测通过。
+- T26 复制运行中的任务，核对已保存的修改、原实例不受影响、自启默认关闭及显式启用、重名保护、重命名后的监管程序路径、禁用状态、启动参数和历史事件归属。开启 `BACKRUN_TEST_SCHEDULER=1` 验证过期的编辑、复制和重命名操作会被拒绝，另用以 `-` 开头的名称验证编辑副本后再重命名。
+- MyGo 离线测试覆盖两套界面的任务概览、右键菜单、选中项切换、忙碌状态、复制草稿及命名校验。未在 Windows Server 上实测。
+
 ## 2026-12-28 0.14 事件查询改名和应用输出文件打开方式
 
 - 基于 `42f0739` 执行 `go generate .` 并构建。CLI 和 Windows 文件版本均为 `0.14.0`，修订后的测试程序为 12,747,776 字节，SHA-256 为 `1bc11fe8929e168a4769e3bc14fa9e7baf9969b59baf46a6e628cda9a53a6ade`。替换程序文件后，原有的 6 个 Backrun 实例均继续运行。

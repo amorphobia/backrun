@@ -91,11 +91,10 @@ func (m *manager) sidebar(c *ui.Context) {
 			}
 			list := ui.List(c, &m.list, len(m.tasks)).Grow(1).FillWidth().Label("任务列表")
 			list.Rows(func(row ui.ListRow) {
-				taskRow(row, m.tasks[row.Index])
+				m.taskRow(row, m.tasks[row.Index])
 			})
 			if list.Changed() {
-				m.checks, m.showArgs, m.showEnv = nil, false, false
-				m.events.scope = eventsCurrent
+				m.selectionChanged()
 			}
 			if list.Submitted() && m.busy == "" {
 				if t := m.current(); t.Name != "" {
@@ -106,7 +105,12 @@ func (m *manager) sidebar(c *ui.Context) {
 	})
 }
 
-func taskRow(row ui.ListRow, task scheduler.Task) {
+func (m *manager) selectionChanged() {
+	m.checks, m.showArgs, m.showEnv = nil, false, false
+	m.events.scope = eventsCurrent
+}
+
+func (m *manager) taskRow(row ui.ListRow, task scheduler.Task) {
 	c := row.Context
 	t := c.Theme()
 	selected := row.Selected()
@@ -114,7 +118,15 @@ func taskRow(row ui.ListRow, task scheduler.Task) {
 	if task.Active() {
 		stateColor = t.Success
 	}
-	r := ui.Row(c).FillWidth().MinHeight(33).Padding(4, 10)
+	r := ui.Row(c.Key(task.Name)).FillWidth().MinHeight(33).Padding(4, 10)
+	r.PopoverMenu(func(menu *ui.Menu) {
+		if m.selected != row.Index {
+			m.selected = row.Index
+			m.selectionChanged()
+			c.Invalidate()
+		}
+		m.taskMenu(menu, task)
+	})
 	if selected {
 		if t.Radius > 0 && !c.Preferences().HighContrast {
 			r.Background(t.SurfacePressed).Radius(t.Radius).Padding(4, 10, 4, 0)
@@ -188,6 +200,48 @@ func (m *manager) restartPending(task scheduler.Task) bool {
 	return task.Active() && d != nil && d.ConfigState == instance.ConfigPending
 }
 
+type taskAction struct {
+	label, command string
+	enabled        bool
+}
+
+func (m *manager) runActions(task scheduler.Task) []taskAction {
+	canRun := task.State == "Ready" || task.State == "Running" || task.State == "Queued"
+	restart := "重启"
+	if m.restartPending(task) {
+		restart = "立即重启"
+	}
+	return []taskAction{
+		{"启动", "start", canRun && !task.Active()},
+		{"停止", "stop", task.Active() && task.State != "Unknown"},
+		{restart, "restart", canRun && task.Active()},
+	}
+}
+
+func taskActions(task scheduler.Task) []taskAction {
+	stopped := task.RequireStopped() == nil
+	return []taskAction{
+		{"编辑…", "edit", true},
+		{"复制…", "copy", true},
+		{"重命名…", "rename", stopped},
+		{"导出…", "export", true},
+		{"删除…", "remove", stopped},
+	}
+}
+
+func (m *manager) taskMenu(menu *ui.Menu, task scheduler.Task) {
+	for _, group := range [][]taskAction{m.runActions(task), taskActions(task)} {
+		for _, op := range group {
+			if op.command == "edit" || op.command == "remove" {
+				menu.Separator()
+			}
+			if menu.Item(op.label).ID(op.command).Disabled(m.busy != "" || !op.enabled).Chosen() {
+				m.dispatch(op.command, task)
+			}
+		}
+	}
+}
+
 func (m *manager) details(c *ui.Context, task scheduler.Task) {
 	t := c.Theme()
 	idle := m.busy == ""
@@ -203,19 +257,7 @@ func (m *manager) details(c *ui.Context, task scheduler.Task) {
 				state.TextColor(t.Success)
 			}
 			ui.Spacer(c)
-			canRun := task.State == "Ready" || task.State == "Running" || task.State == "Queued"
-			restart := "重启"
-			if m.restartPending(task) {
-				restart = "立即重启"
-			}
-			for _, op := range []struct {
-				label, command string
-				enabled        bool
-			}{
-				{"启动", "start", canRun && !task.Active()},
-				{"停止", "stop", task.Active() && task.State != "Unknown"},
-				{restart, "restart", canRun && task.Active()},
-			} {
+			for _, op := range m.runActions(task) {
 				if ui.Button(c, op.label).Shrink(0).MinWidth(58).Height(30).Disabled(!idle || !op.enabled).Clicked() {
 					m.dispatch(op.command, task)
 				}
@@ -247,19 +289,21 @@ func (m *manager) details(c *ui.Context, task scheduler.Task) {
 			}
 		})
 		ui.Row(c).Gap(7).Padding(11, 0).Shrink(0).Children(func() {
-			if ui.PrimaryButton(c, "编辑…").Height(30).MinWidth(76).Disabled(!idle).Clicked() {
-				m.dispatch("edit", task)
-			}
-			if ui.Button(c, "导出…").Height(30).MinWidth(76).Disabled(!idle).Clicked() {
-				m.dispatch("export", task)
-			}
-			ui.Spacer(c)
-			remove := ui.Button(c, "删除…").Height(30).MinWidth(76).Disabled(!idle || task.RequireStopped() != nil)
-			if task.RequireStopped() != nil {
-				remove.Tooltip("请先停止任务")
-			}
-			if remove.Clicked() {
-				m.dispatch("remove", task)
+			for _, op := range taskActions(task) {
+				button := ui.Button
+				switch op.command {
+				case "edit":
+					button = ui.PrimaryButton
+				case "remove":
+					ui.Spacer(c)
+				}
+				b := button(c, op.label).Height(30).MinWidth(70).Padding(0, 9).Disabled(!idle || !op.enabled)
+				if !op.enabled {
+					b.Tooltip("请先停止任务")
+				}
+				if b.Clicked() {
+					m.dispatch(op.command, task)
+				}
 			}
 		})
 	})

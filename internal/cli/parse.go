@@ -10,7 +10,8 @@ import (
 )
 
 type Request struct {
-	Command, Name, Key, Value      string
+	Command, Name, NewName         string
+	Key, Value                     string
 	Help, JSON                     bool
 	System, Reverse                bool
 	Limit                          int
@@ -73,7 +74,7 @@ func Parse(args []string) (Request, error) {
 	case "add":
 		err := r.parseAdd(cmd, args[1:])
 		return r, err
-	case "list", "info", "status", "check", "events", "log", "import", "export", "repair":
+	case "list", "info", "status", "check", "events", "log", "copy", "rename", "import", "export", "repair":
 		err := r.parseMixed(cmd, args[1:])
 		return r, err
 	}

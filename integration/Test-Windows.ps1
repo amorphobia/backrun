@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -140,9 +140,14 @@ function Test-T03([string] $Name) {
         $def.Settings.RestartCount -eq 0) 'Unexpected principal, triggers, runtime limit or scheduler restart policy'
     $null = Invoke-CLI @('add', $Name.ToLowerInvariant(), $helper, '--', 'different') -Fail
     Assert-Result ((Get-Task $Name).Xml -ceq $before) 'Duplicate add modified the existing definition'
-    $listed = @(Invoke-CLI @('list', '--json') | ConvertFrom-Json | Where-Object name -eq $Name)
-    Assert-Result ($listed.Count -eq 1) 'Missing task in list --json'
-    Assert-Result ((Invoke-CLI @('list', '-j')) -ceq (Invoke-CLI @('list', '--json'))) 'JSON aliases differ'
+    # Other tasks may start, stop or disappear between the two snapshots.
+    $listed = foreach ($option in '--json', '-j') {
+        $tasks = ConvertFrom-Json -InputObject (Invoke-CLI @('list', $option)) -NoEnumerate
+        $own = @($tasks | Where-Object name -ceq $Name)
+        Assert-Result ($tasks -is [array] -and $own.Count -eq 1) "Expected one entry for $Name in list $option"
+        ConvertTo-Json -InputObject $own[0] -Compress
+    }
+    Assert-Result ($listed[0] -ceq $listed[1]) 'JSON aliases differ for the test task'
     Assert-Result ((Invoke-CLI @('get', $Name)) -ceq '') 'Fresh task has non-default settings'
     Assert-Result ((Invoke-CLI @('get', $Name, 'restart')) -ceq 'never') 'Missing single-key default'
     $null = Invoke-CLI @('set', $Name, 'restart-delay', '5000ms')
@@ -1176,6 +1181,101 @@ function Test-T25([string] $Name) {
     Assert-Editor @('-e', $Name) $errFile
     $null = Invoke-CLI @('stop', $Name)
     Remove-Demo $Name
+}
+
+function Test-T26([string] $Name) {
+    $clone = "$Name 副本"
+    $login = "$Name 自启副本"
+    $renamed = "$Name 新名称"
+    $disabled = "$Name 禁用"
+    $alternate = if ($runner -eq $original) { $moved } else { $original }
+    if (!(Test-Path -LiteralPath $alternate)) { Copy-Item -LiteralPath $runner -Destination $alternate }
+    $base = @((Join-Path $scratch $Name), '0', '0s')
+    $edited = @('', 'two words', 'a"b', '中文', '--help')
+    [IO.File]::WriteAllText((Join-Path $scratch 'T26.in'), 'test input')
+    $pending.Add($Name)
+    $null = Invoke-CLI (@('add', $Name, $helper, '-a', '-d', '说明 & <T26>', '-w', '.', '-i', 'T26.in',
+        '-o', 'T26.log', '-e', 'T26.err', '-E', 'EMPTY=', '-X', 'TEMPLATE=%SystemRoot%', '-U', 'BACKRUN_T26_HIDE',
+        '-r', 'on-failure', '-t', '3s', '-m', '12s', '-n', '2', '-s', '2m', '--') + $base + '--probe-runtime') -Program $alternate
+    $null = Confirm-TestTask $Name
+    $null = Invoke-CLI @('start', $Name)
+    $first = Wait-Observation $Name
+    $null = Invoke-CLI (@('set', $Name, 'arguments', '--') + $base + $edited)
+    $source = Confirm-TestTask $Name
+    $before = $source.Xml
+    $data = $source.Definition.Data
+
+    # Copy the saved edit without interrupting the original or inheriting its run history.
+    $pending.Add($clone)
+    $null = Invoke-CLI @('copy', $Name.ToLowerInvariant(), $clone)
+    $copy = Confirm-TestTask $clone
+    $copyXml = $copy.Xml
+    $info = Invoke-CLI @('info', $clone, '-j') | ConvertFrom-Json
+    Assert-Result ($copy.Definition.Data -ceq $data -and $info.description -ceq '说明 & <T26>' -and
+        $copy.Definition.Triggers.Count -eq 0 -and !$info.autostart -and $info.supervisor -ceq $runner -and
+        $info.state -ceq 'Ready' -and $null -eq $info.runtime -and $null -eq $info.lastRun -and
+        $null -eq $info.lastResult) 'Copy lost settings, inherited autostart or shared runtime state'
+    $pending.Add($renamed)
+    $null = Invoke-CLI @('rename', $Name, $renamed) -Fail
+    $null = Invoke-CLI @('status', $renamed) -Fail
+    Assert-Result ((Get-Task $Name).Xml -ceq $before -and (Test-Alive $first.PID) -and
+        @(Get-Observations $Name).Count -eq 1) 'Copy or rejected rename changed the running instance'
+    [IO.File]::WriteAllText((Join-Path $scratch "$Name.release-$($first.PID)"), '')
+    Wait-Ready $Name
+
+    $before = (Confirm-TestTask $Name).Xml
+    foreach ($command in 'copy', 'rename') {
+        $null = Invoke-CLI @($command, $Name, $Name.ToLowerInvariant()) -Fail
+        $null = Invoke-CLI @($command, $Name, $clone.ToUpperInvariant()) -Fail
+        Assert-Result ((Get-Task $Name).Xml -ceq $before -and (Get-Task $clone).Xml -ceq $copyXml) "$command changed a conflicting registration"
+    }
+
+    function Assert-Renamed([string] $Old, [string] $New, [string] $Supervisor) {
+        $task = Confirm-TestTask $New
+        $def = $task.Definition
+        Assert-Result ($task.Name -ceq $New -and $def.RegistrationInfo.URI -ceq $task.Path -and
+            $def.Actions.Item(1).Path -ceq $Supervisor -and $def.Actions.Item(1).Arguments -ceq ('run "{0}"' -f $New) -and
+            $def.Data -ceq $data -and $def.RegistrationInfo.Description -ceq '说明 & <T26>' -and
+            $def.Triggers.Count -eq 1 -and $def.Triggers.Item(1).Enabled -and
+            (Test-Principal $def.Triggers.Item(1).UserId)) "Rename changed settings or retained stale task identity for $New"
+        try {
+            $null = Get-Task $Old
+            throw "Old registration still present after rename: $Old"
+        } catch {
+            if ($_.Exception.GetBaseException().HResult -notin 0x80070002, 0x80070003) { throw }
+        }
+        $null = $pending.Remove($Old)
+        return $task
+    }
+
+    $null = Invoke-CLI @('rename', $Name.ToLowerInvariant(), $renamed)
+    $new = Assert-Renamed $Name $renamed $alternate
+    $events = @(Invoke-CLI @('events', $Name, '-j') | ConvertFrom-Json)
+    Assert-Result ($new.State -eq 3 -and 301 -in $events.id -and 302 -in $events.id -and
+        (Invoke-CLI @('events', $renamed, '-j')) -ceq '[]') 'Rename started the task or moved its event history'
+    $null = Invoke-CLI @('start', $renamed)
+    # The program's own arguments still name the original observation file.
+    Wait-Result { @(Get-Observations $Name).Count -ge 2 } 'renamed task to launch'
+    Wait-Ready $renamed
+    $runs = @(Get-Observations $Name)
+    Assert-Result ($runs.Count -eq 2 -and $runs[1].Directory -eq $scratch -and
+        (ConvertTo-Json -InputObject $runs[1].Arguments) -ceq (ConvertTo-Json -InputObject $edited)) 'Renamed task did not run with the saved arguments'
+    Remove-Demo $renamed
+
+    # Explicit autostart on a copy is independent of whether the task is enabled.
+    $pending.Add($login)
+    $null = Invoke-CLI @('copy', $clone, '-a', $login)
+    $auto = Confirm-TestTask $login
+    Assert-Result ($auto.State -eq 3 -and $auto.Definition.Triggers.Count -eq 1 -and
+        (Get-Task $clone).Xml -ceq $copyXml) 'Explicit autostart changed the source or started the copy'
+    $auto.Enabled = $false
+    Wait-Result { (Get-Task $login).State -eq 1 } 'temporary copy to become disabled'
+    $pending.Add($disabled)
+    $null = Invoke-CLI @('rename', $login, $disabled) -Program $alternate
+    $off = Assert-Renamed $login $disabled $runner
+    Assert-Result ($off.State -eq 1 -and !$off.Enabled) 'Rename re-enabled a disabled task'
+    Remove-Demo $disabled
+    Remove-Demo $clone
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

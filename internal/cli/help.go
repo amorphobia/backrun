@@ -20,9 +20,10 @@ func (o option) withDescription(text string) option {
 }
 
 var (
-	helpOption    = option{"-h", "--help", "", "显示帮助并退出"}
-	versionOption = option{"-v", "--version", "", "显示版本和构建信息并退出"}
-	jsonOption    = option{"-j", "--json", "", "以 JSON 数组输出任务"}
+	helpOption      = option{"-h", "--help", "", "显示帮助并退出"}
+	versionOption   = option{"-v", "--version", "", "显示版本和构建信息并退出"}
+	jsonOption      = option{"-j", "--json", "", "以 JSON 数组输出任务"}
+	autostartOption = option{"-a", "--autostart", "", "当前用户登录时启动，默认关闭"}
 )
 
 const (
@@ -77,7 +78,7 @@ var commands = []commandHelp{
 启动参数和环境变量规则以明文保存，请勿放入凭据。注册后不会立即启动程序。`,
 		options: []option{
 			{"-d", "--description", "<text>", "任务说明，默认空"},
-			{"-a", "--autostart", "", "当前用户登录时启动，默认关闭"},
+			autostartOption,
 			{"-w", "--working-directory", "<dir>", "工作目录，默认使用目标程序所在目录"},
 			{"-i", "--stdin", "<file>", "输入文件，默认 NUL"},
 			{"-o", "--stdout", "<file>", "追加标准输出，默认 NUL"},
@@ -208,6 +209,22 @@ reset <name> env 撤销此任务的全部环境变量规则。
 
 ` + settings,
 		example: "reset 本地服务 arguments\n  backrun reset 本地服务 stderr\n  backrun reset 本地服务 env HTTP_PROXY",
+	},
+	{
+		name: "copy", usage: "<name> <new-name> [-a | --autostart]", summary: "复制任务的已保存配置",
+		detail: `可复制正在运行的任务，不影响原实例。副本使用当前 Backrun 注册，不会立即启动。
+副本默认关闭登录自启。工作目录和标准流沿用原路径，启动前请确认是否需要改用其他文件。
+选项可放在两个名称之前、之间或之后。名称以 - 开头时，请在两个名称前加 --。
+新任务名不能与已有任务重名，名称比较忽略大小写。`,
+		options: []option{autostartOption.withDescription("为副本开启登录自启")},
+		example: "copy 本地服务 测试服务\n  backrun copy 本地服务 备用服务 -a\n  backrun copy -- -worker -test",
+	},
+	{
+		name: "rename", usage: "<name> <new-name>", summary: "重命名已停止的任务",
+		detail: `保留原监管程序路径、任务配置和登录自启设置。运行中的任务请先执行 backrun stop <name>。
+新任务名不能与已有任务重名，也不能只更改大小写。名称以 - 开头时，请在两个名称前加 --。
+重命名前的事件仍可用 backrun events <name> 按原名称查询。`,
+		example: "rename 本地服务 同步服务\n  backrun rename -- -worker -sync",
 	},
 	{
 		name: "export", usage: "<name> <file|-> [options]", summary: "导出单个任务的 Backrun XML",

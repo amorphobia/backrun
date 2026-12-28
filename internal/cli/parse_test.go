@@ -81,6 +81,47 @@ func TestParseCommands(t *testing.T) {
 	}
 }
 
+func TestCopyAndRename(t *testing.T) {
+	const name, newName = "测试 服务", "新 服务"
+	for _, command := range []string{"copy", "rename"} {
+		for _, tc := range []struct {
+			args           []string
+			source, target string
+		}{
+			{[]string{command, name, newName}, name, newName},
+			{[]string{command, "--", "--help", "-a"}, "--help", "-a"},
+			{[]string{command, name, "--", "--autostart"}, name, "--autostart"},
+		} {
+			got, err := Parse(tc.args)
+			want := Request{Command: command, Name: tc.source, NewName: tc.target}
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("Parse(%q) = %+v, %v, want %+v", tc.args, got, err, want)
+			}
+		}
+		for _, args := range [][]string{
+			{command}, {command, name}, {command, name, newName, "extra"},
+			{command, name, name}, {command, "Worker", "worker"},
+			{command, "x", ""}, {command, "", "x"}, {command, "../x", "y"}, {command, "x", "CON"},
+			{command, name, newName, "-j"}, {command, name, newName, "--replace"},
+		} {
+			if _, err := Parse(args); err == nil {
+				t.Errorf("accepted invalid args %q", args)
+			}
+		}
+	}
+	for _, flag := range []string{"-a", "--autostart"} {
+		for _, args := range [][]string{
+			{"copy", flag, name, newName}, {"copy", name, flag, newName}, {"copy", name, newName, flag},
+		} {
+			got, err := Parse(args)
+			want := Request{Command: "copy", Name: name, NewName: newName, Config: config.Config{Autostart: true}}
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("Parse(%q) = %+v, %v, want %+v", args, got, err, want)
+			}
+		}
+	}
+}
+
 func TestJSONOptionPlacement(t *testing.T) {
 	const name = "测试 服务"
 	for _, command := range []string{"info", "status", "check", "events"} {
@@ -138,7 +179,7 @@ func TestSetArguments(t *testing.T) {
 
 func TestHelpForAllCommands(t *testing.T) {
 	root := HelpFor("")
-	for _, name := range []string{"add", "list", "info", "status", "events", "log", "start", "stop", "restart", "get", "set", "reset", "export", "import", "remove", "check", "repair", "version", "help", "run"} {
+	for _, name := range []string{"add", "list", "info", "status", "events", "log", "start", "stop", "restart", "get", "set", "reset", "copy", "rename", "export", "import", "remove", "check", "repair", "version", "help", "run"} {
 		t.Run(name, func(t *testing.T) {
 			for _, args := range [][]string{{name, "-h"}, {name, "--help"}, {"help", name}} {
 				r, err := Parse(args)
@@ -160,6 +201,11 @@ func TestHelpForAllCommands(t *testing.T) {
 	}
 	if !strings.Contains(root, "  events [<name>]") {
 		t.Fatal("missing events usage")
+	}
+	if !strings.Contains(root, "  copy <name> <new-name> [-a | --autostart]") ||
+		!strings.Contains(root, "  rename <name> <new-name>") ||
+		!strings.Contains(HelpFor("copy"), "-a, --autostart") || strings.Contains(HelpFor("rename"), "--autostart") {
+		t.Fatal("unexpected copy or rename usage")
 	}
 	for _, option := range []string{"-n, --limit", "-j, --json", "-r, --reverse", "-s, --system"} {
 		if !strings.Contains(HelpFor("events"), option) || strings.Contains(HelpFor("log"), option) {
@@ -215,6 +261,9 @@ func TestOptionAliases(t *testing.T) {
 			}
 			if c.name == "export" && opt != helpOption {
 				tail = []string{"demo", "task.xml"}
+			}
+			if c.name == "copy" && opt != helpOption {
+				tail = []string{"demo", "other"}
 			}
 			if c.name == "import" && opt != helpOption {
 				if opt.long == "--name" {
@@ -296,6 +345,8 @@ func TestParseInvalid(t *testing.T) {
 		{"repair", "x", "--rebind=true"}, {"repair", "-j"},
 		{"info"}, {"info", "-j"}, {"info", "--json", ""}, {"info", "../x"}, {"info", "x", "y"},
 		{"info", "-x", "demo"}, {"status"}, {"status", "-j"}, {"status", "--json", ""}, {"status", "x", "y"},
+		{"copy", "x", "y", "-a", "--autostart"}, {"copy", "--autostart=false", "x", "y"},
+		{"rename", "-a", "x", "y"}, {"rename", "x", "y", "--autostart"},
 		{"add"}, {"add", "x"}, {"add", "x", "--", "cmd"}, {"add", "x", "app.exe", "arg"},
 		{"add", "x", ""}, {"add", "../x", "app.exe"}, {"add", "x", "app.exe", "--", "\x00"},
 		{"get"}, {"get", ""}, {"get", "../x"}, {"get", "x", ""}, {"get", "x", "restart", "extra"},

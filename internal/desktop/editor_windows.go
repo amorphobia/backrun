@@ -192,7 +192,7 @@ func (e *taskEditor) basic(c *ui.Context, w *mygo.Window) {
 	editorField(c, "任务名称", func() {
 		field := ui.TextInput(c, &e.name).Label("任务名称").Grow(1).ReadOnly(e.fixedName)
 		if e.fixedName {
-			field.TextColor(c.Theme().TextMuted).Tooltip("已有任务不能重命名")
+			field.TextColor(c.Theme().TextMuted).Tooltip("停止任务后可在主窗口重命名")
 		} else {
 			field.AutoFocus()
 		}
