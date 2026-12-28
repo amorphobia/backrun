@@ -2,13 +2,11 @@ package cli
 
 import (
 	"bytes"
-	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/amorphobia/backrun/internal/config"
-	"github.com/amorphobia/backrun/internal/scheduler"
 )
 
 func TestAddEnvironment(t *testing.T) {
@@ -89,29 +87,6 @@ func TestEnvironmentSummariesAndLookup(t *testing.T) {
 		var out bytes.Buffer
 		if err := get(&out, c, key); err != nil || out.String() != rows {
 			t.Errorf("get %q: %q, %v", key, out.String(), err)
-		}
-	}
-	for _, asJSON := range []bool{false, true} {
-		var out bytes.Buffer
-		if err := info(&out, scheduler.Task{Config: c}, asJSON); err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(out.String(), "private") || !strings.Contains(out.String(), "MODE") {
-			t.Errorf("unexpected info: %s", out.String())
-		}
-		if asJSON {
-			var result struct{ Environment []map[string]string }
-			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
-				t.Fatal(err)
-			}
-			if len(result.Environment) != len(c.Environment) {
-				t.Fatalf("unexpected rule count: %d", len(result.Environment))
-			}
-			for i, item := range result.Environment {
-				if len(item) != 2 || item["name"] != c.Environment[i].Name || item["action"] == "" {
-					t.Errorf("unexpected environment summary: %v", item)
-				}
-			}
 		}
 	}
 	for name, want := range map[string]string{"mode": "private literal\n", "PATH": "private;%PATH%\n", "empty": "\n"} {

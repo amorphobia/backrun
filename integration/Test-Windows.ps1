@@ -575,13 +575,20 @@ function Test-T15([string] $Name) {
     Assert-Result ((Invoke-CLI @('get', $Name, 'env', 'BACKRUN_T15_EMPTY')) -ceq '') 'Empty variable was lost'
     $null = Invoke-CLI @('get', $Name, 'env', 'pathext') -Fail
 
-    $json = Invoke-CLI @('info', '-j', $Name)
-    foreach ($summary in $json, (Invoke-CLI @('info', $Name)), (Invoke-CLI @('get', $Name)), (Invoke-CLI @('get', $Name, 'env'))) {
+    foreach ($summary in (Invoke-CLI @('get', $Name)), (Invoke-CLI @('get', $Name, 'env'))) {
         Assert-Result ($summary -match 'BACKRUN_T15_LITERAL' -and $summary -notmatch 'LiteralT15|ExpandT15') 'Missing rule name or exposed value'
     }
+    $text = Invoke-CLI @('info', $Name)
+    Assert-Result ($text.Contains("set BACKRUN_T15_LITERAL=$literal") -and $text.Contains("expand BACKRUN_T15_EXPANDED=$template") -and
+        $text -cmatch '(?m)set BACKRUN_T15_EMPTY=\r?$' -and $text -cmatch '(?m)unset PATHEXT\r?$') 'Unexpected info environment text'
+    $json = Invoke-CLI @('info', '-j', $Name)
     $rules = (ConvertFrom-Json -InputObject $json).environment
     $actions = @($rules | ForEach-Object { "$($_.name)=$($_.action)" } | Sort-Object)
     Assert-Result (($actions -join ',') -eq 'BACKRUN_T15_EMPTY=set,BACKRUN_T15_EXPANDED=expand,BACKRUN_T15_LITERAL=set,PATHEXT=unset') 'Unexpected info environment rules'
+    $values = @{}
+    foreach ($rule in $rules) { $values[$rule.name] = $rule.value }
+    Assert-Result ($values.BACKRUN_T15_LITERAL -ceq $literal -and $values.BACKRUN_T15_EXPANDED -ceq $template -and
+        $values.BACKRUN_T15_EMPTY -ceq '' -and $null -eq $values.PATHEXT) 'Unexpected info environment values'
 
     $null = Invoke-CLI @('start', $Name)
     $seen = Wait-Observation $Name

@@ -46,7 +46,8 @@ type manager struct {
 	list                     ui.ListState
 	selected, page           int
 	reveal, editing, writing bool
-	showArgs, showHistory    bool
+	showArgs, showEnv        bool
+	showHistory              bool
 	checks                   []core.CheckResult
 	events                   eventPanel
 	warnings                 []error
@@ -92,7 +93,7 @@ func (m *manager) setTasks(tasks []scheduler.Task, prefer string) {
 	m.selected = index
 	current := m.current()
 	if !current.SameDefinition(old) || prefer != "" {
-		m.checks, m.showArgs = nil, false
+		m.checks, m.showArgs, m.showEnv = nil, false, false
 	}
 	if current.Name != old.Name || prefer != "" {
 		m.reveal = true

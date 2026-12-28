@@ -26,6 +26,17 @@ type editorRule struct {
 	reveal              bool
 }
 
+func envAction(v config.EnvVar) string {
+	switch {
+	case v.Unset:
+		return "屏蔽"
+	case v.Expand:
+		return "展开"
+	default:
+		return "设置"
+	}
+}
+
 func (r *editorRule) setting() config.EnvVar {
 	if r.action == "屏蔽" {
 		return config.EnvVar{Name: r.name, Unset: true}
@@ -48,14 +59,7 @@ func newTaskEditor(name string, cfg config.Config) *taskEditor {
 		original: cfg, draft: cfg, args: newArgumentEditor(slices.Clone(cfg.Arguments)),
 	}
 	for _, v := range cfg.Environment {
-		action := "设置"
-		switch {
-		case v.Unset:
-			action = "屏蔽"
-		case v.Expand:
-			action = "展开"
-		}
-		e.rules = append(e.rules, &editorRule{name: v.Name, action: action, value: v.Value})
+		e.rules = append(e.rules, &editorRule{name: v.Name, action: envAction(v), value: v.Value})
 	}
 	return e
 }

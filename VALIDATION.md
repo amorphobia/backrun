@@ -2,6 +2,11 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-28 任务环境变量查看
+
+- 全量 Go 测试、`go vet ./...` 和三种终端的 T02 通过。普通账户下运行 T14、T15、T16、T18 和 T21，验证 `info` 的文本和 JSON 能区分原值、展开模板、空字符串和屏蔽规则。`get` 汇总、导入预览、运行检查和事件日志继续隐藏变量值。
+- MyGo 离线测试覆盖两种窗口样式、启动参数与变量值独立显隐、切换任务和配置变化后重新隐藏。用示例任务检查了窄窗口中的换行，复制长变量时保留完整内容。
+
 ## 2026-12-27 0.11 运行实例详情
 
 - 在 `7df71e8` 基础上运行 `go generate .` 并构建。`dist\backrun.exe` 为 12,330,496 字节，SHA-256 为 `85FAC60AFFA2D933E883A81956EDFC261768D4C8ECB46D00D51EFAAE284FEE1F`。CLI 和 Windows 文件版本均为 `0.11.0`。

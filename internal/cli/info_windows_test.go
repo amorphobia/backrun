@@ -47,10 +47,51 @@ func TestInfoDefaults(t *testing.T) {
 	if err := info(&out, task, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range []string{"启动参数    （无）", "上次运行    未知", "上次结果    未知", "重启延迟    5s"} {
+	for _, row := range []string{"启动参数    （无）", "环境变量    继承，无自定义规则", "上次运行    未知", "上次结果    未知", "重启延迟    5s"} {
 		if !strings.Contains(out.String(), row) {
 			t.Errorf("missing %q in %q", row, out.String())
 		}
+	}
+}
+
+func TestInfoSavedEnvironment(t *testing.T) {
+	task := scheduler.Task{Config: config.Config{Executable: `C:\worker.exe`, Environment: []config.EnvVar{
+		{Name: "MODE", Value: "中文 x=y"},
+		{Name: "Path", Value: `D:\bin;%Path%`, Expand: true},
+		{Name: "EMPTY"},
+		{Name: "HIDDEN", Unset: true},
+		{Name: "MULTI", Value: "a\r\nb\tc"},
+	}}}
+	var out bytes.Buffer
+	if err := info(&out, task, false); err != nil {
+		t.Fatal(err)
+	}
+	const rows = `环境变量    set MODE=中文 x=y
+            expand Path=D:\bin;%Path%
+            set EMPTY=
+            unset HIDDEN
+            set MULTI="a\r\nb\tc"
+`
+	if !strings.Contains(out.String(), rows) {
+		t.Errorf("unexpected environment: %q", out.String())
+	}
+	out.Reset()
+	if err := info(&out, task, true); err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Environment []map[string]any }
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]any{
+		{"name": "MODE", "action": "set", "value": "中文 x=y"},
+		{"name": "Path", "action": "expand", "value": `D:\bin;%Path%`},
+		{"name": "EMPTY", "action": "set", "value": ""},
+		{"name": "HIDDEN", "action": "unset", "value": nil},
+		{"name": "MULTI", "action": "set", "value": "a\r\nb\tc"},
+	}
+	if !reflect.DeepEqual(got.Environment, want) {
+		t.Fatalf("unexpected environment: %#v", got.Environment)
 	}
 }
 
@@ -104,7 +145,7 @@ func TestStatusWithoutSnapshot(t *testing.T) {
 	task := scheduler.Task{
 		Name: fmt.Sprintf("%s-%d", t.Name(), os.Getpid()), State: "Running",
 		LastRun: "2026-12-25 09:30:00", LastResult: &code,
-		Config: config.Config{Autostart: true, Arguments: []string{"private"}},
+		Config: config.Config{Autostart: true, Arguments: []string{"private"}, Environment: []config.EnvVar{{Name: "MODE", Value: "private-env"}}},
 	}
 	var out bytes.Buffer
 	if err := status(&out, task, true); err != nil {

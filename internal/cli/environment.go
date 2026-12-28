@@ -8,29 +8,50 @@ import (
 	"github.com/amorphobia/backrun/internal/config"
 )
 
-// Summaries deliberately have no value field. Only an explicit single-name
-// lookup can reveal a saved value; it never reads the caller's environment.
-type envSummary struct {
-	Name   string `json:"name"`
-	Action string `json:"action"`
+type envDetails struct {
+	Name   string  `json:"name"`
+	Action string  `json:"action"`
+	Value  *string `json:"value"` // nil for unset, distinct from an empty value.
 }
 
-func summarizeEnv(c config.Config) []envSummary {
-	items := make([]envSummary, 0, len(c.Environment))
-	for _, v := range c.Environment {
-		action := "set"
-		switch {
-		case v.Unset:
-			action = "unset"
-		case v.Expand:
-			action = "expand"
+func envAction(v config.EnvVar) string {
+	switch {
+	case v.Unset:
+		return "unset"
+	case v.Expand:
+		return "expand"
+	default:
+		return "set"
+	}
+}
+
+func describeEnv(rules []config.EnvVar) []envDetails {
+	items := make([]envDetails, len(rules))
+	for i, v := range rules {
+		items[i] = envDetails{Name: v.Name, Action: envAction(v)}
+		if !v.Unset {
+			items[i].Value = &rules[i].Value
 		}
-		items = append(items, envSummary{Name: v.Name, Action: action})
 	}
 	return items
 }
 
-func envText(items []envSummary) string {
+func envInfoText(items []envDetails) string {
+	if len(items) == 0 {
+		return "继承，无自定义规则"
+	}
+	lines := make([]string, len(items))
+	for i, item := range items {
+		lines[i] = item.Action + " " + item.Name
+		if item.Value != nil {
+			lines[i] += "=" + singleLine(*item.Value)
+		}
+	}
+	return strings.Join(lines, "\n            ")
+}
+
+// Import previews and get summaries deliberately omit saved values.
+func envPreview(items []envDetails) string {
 	if len(items) == 0 {
 		return "继承，无自定义规则"
 	}
@@ -42,8 +63,8 @@ func envText(items []envSummary) string {
 }
 
 func listEnv(out io.Writer, c config.Config) error {
-	for _, item := range summarizeEnv(c) {
-		if _, err := fmt.Fprintf(out, "env\t%s\t%s\n", item.Name, item.Action); err != nil {
+	for _, v := range c.Environment {
+		if _, err := fmt.Fprintf(out, "env\t%s\t%s\n", v.Name, envAction(v)); err != nil {
 			return err
 		}
 	}

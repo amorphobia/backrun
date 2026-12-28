@@ -35,16 +35,20 @@ func TestManagerSelection(t *testing.T) {
 		t.Fatal("refresh lost selection")
 	}
 	m.checks = []core.CheckResult{{Key: "executable"}}
-	m.showArgs = true
+	m.showArgs, m.showEnv = true, true
+	m.setTasks(tasks, "")
+	if !m.showArgs || !m.showEnv {
+		t.Fatal("refresh hid an unchanged preview")
+	}
 	changed := tasks[0]
-	changed.Config.Arguments = []string{"private"}
+	changed.Config.Environment = []config.EnvVar{{Name: "MODE", Value: "changed"}}
 	m.setTasks([]scheduler.Task{changed, tasks[1]}, "")
-	if m.showArgs || m.checks != nil || m.page != 1 {
+	if m.showArgs || m.showEnv || m.checks != nil || m.page != 1 {
 		t.Fatal("new definition retained sensitive preview or stale check")
 	}
-	m.showArgs = true
+	m.showArgs, m.showEnv = true, true
 	m.setTasks(tasks, "日志归档")
-	if m.selected != 1 || m.page != 0 || m.showArgs {
+	if m.selected != 1 || m.page != 0 || m.showArgs || m.showEnv {
 		t.Fatal("new selection did not reset detail state")
 	}
 	m.setTasks(tasks[:1], "")
@@ -84,16 +88,26 @@ func TestTaskWindow(t *testing.T) {
 		}
 		click("启动配置")
 		allText := strings.Join(tt.Texts(), " ")
-		if !strings.Contains(allText, "MODE") || strings.Contains(allText, "private-setting") || strings.Contains(allText, "Work Files") {
+		if !strings.Contains(allText, "设置 MODE 展开 PATH") ||
+			strings.Contains(allText, "private-setting") || strings.Contains(allText, "%PATH%") || strings.Contains(allText, "Work Files") {
 			t.Errorf("unexpected detail %s", allText)
 		}
+		click("显示值")
+		if !tt.HasText("MODE=private-setting") || !tt.HasText(`PATH=%PATH%;D:\bin`) || tt.HasText("Work Files") {
+			t.Fatal("incorrect environment preview", tt.Texts())
+		}
+		click("隐藏值")
+		if tt.HasText("private-setting") || tt.HasText("%PATH%") {
+			t.Fatal("hidden environment still visible", tt.Texts())
+		}
 		click("显示")
-		if !tt.HasText(formatArguments(exampleTasks()[0].Config.Arguments)) {
+		if !tt.HasText(formatArguments(exampleTasks()[0].Config.Arguments)) || tt.HasText("private-setting") {
 			t.Fatal("arguments missing", tt.Texts())
 		}
+		click("显示值")
 		click("日志归档")
-		if m.current().Name != "日志归档" || m.showArgs {
-			t.Fatal("selection", m.selected, m.showArgs)
+		if m.current().Name != "日志归档" || m.showArgs || m.showEnv || !tt.HasText("继承") || tt.HasText("显示值") {
+			t.Fatal("selection", m.selected, m.showArgs, m.showEnv, tt.Texts())
 		}
 		click("启动")
 		if action != "start" || name != "日志归档" {
@@ -124,6 +138,39 @@ func TestTaskWindow(t *testing.T) {
 		if !tt.HasText("无法读取任务") || tt.HasText("启动") {
 			t.Fatal(tt.Texts())
 		}
+	}
+}
+
+func TestEnvironmentPreview(t *testing.T) {
+	m := newManager()
+	rules := []config.EnvVar{{Name: "PROXY", Unset: true}}
+	tt := ui.NewTester(func(c *ui.Context) { m.environment(c, rules) }, 360, 300)
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "屏蔽 PROXY") || tt.HasText("显示值") {
+		t.Fatal("unset has no value to reveal", tt.Texts())
+	}
+	value := "中文=a=b" + strings.Repeat("x", 90)
+	rules = append(rules, config.EnvVar{Name: "EMPTY"}, config.EnvVar{Name: "MODE", Value: value})
+	tt.Frame()
+	action, hasAction := tt.Find("设置")
+	name, hasName := tt.Find("EMPTY")
+	if !hasAction || !hasName || action.X >= name.X || action.Y != name.Y {
+		t.Fatal("hidden values should show action and name on the same row", tt.Texts())
+	}
+	if err := tt.Click("显示值"); err != nil {
+		t.Fatal(err)
+	}
+	shown, ok := tt.Find("EMPTY=")
+	if !ok || shown.X != name.X || shown.Y != name.Y || !tt.HasText("屏蔽") || !tt.HasText("PROXY") || tt.HasText("PROXY=") {
+		t.Fatal("environment preview lost assignments", tt.Texts())
+	}
+	assignment := "MODE=" + value
+	if err := tt.Click(assignment); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Ctrl, ui.KeyA)
+	tt.Key(ui.Ctrl, ui.KeyC)
+	if tt.Clipboard() != assignment {
+		t.Fatal("copying a wrapped assignment changed the value", tt.Clipboard())
 	}
 }
 

@@ -92,7 +92,8 @@ var commands = []commandHelp{
 	{
 		name: "info", usage: namedJSONUsage, summary: "查看任务的完整配置和运行信息",
 		detail: `显示已保存的配置（含默认值）、调度器状态、当前实例详情、上次运行结果和注册路径。
-环境变量只显示名称和操作。文本和 JSON 均完整显示启动参数，分享前请检查敏感信息。
+文本和 JSON 均完整显示启动参数及任务环境变量的操作、名称和原值，分享前请检查敏感信息。
+expand 保留未展开的模板。unset 没有值，JSON 中的 value 为 null。
 运行中的实例可能仍使用旧配置。无法读取实例详情时显示未知。` + jsonPlacement,
 		example: "info 本地服务\n  backrun info 本地服务 -j",
 		options: []option{jsonOption.withDescription("输出单个 JSON 对象，启动参数为字符串数组")},

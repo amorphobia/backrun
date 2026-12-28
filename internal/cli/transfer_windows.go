@@ -82,7 +82,7 @@ func previewImport(out io.Writer, t scheduler.Task, action string) error {
 监管程序    %s
 计划任务    %s
 `, action, item.Name, cmp.Or(singleLine(item.Description), "（无）"), item.Autostart,
-		item.Executable, len(item.Arguments), item.WorkingDirectory, envText(item.Environment),
+		item.Executable, len(item.Arguments), item.WorkingDirectory, envPreview(item.Environment),
 		item.Stdin, item.Stdout, item.Stderr, item.Restart, item.RestartDelay,
 		item.Supervisor, item.TaskPath)
 	return err

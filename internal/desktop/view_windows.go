@@ -3,7 +3,7 @@ package desktop
 import (
 	"cmp"
 	"fmt"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
@@ -94,7 +94,7 @@ func (m *manager) sidebar(c *ui.Context) {
 				taskRow(row, m.tasks[row.Index])
 			})
 			if list.Changed() {
-				m.checks, m.showArgs = nil, false
+				m.checks, m.showArgs, m.showEnv = nil, false, false
 				m.events.scope = eventsCurrent
 			}
 			if list.Submitted() && m.busy == "" {
@@ -221,7 +221,7 @@ func (m *manager) details(c *ui.Context, task scheduler.Task) {
 		} else {
 			m.events.current, m.events.scope = nil, eventsCurrent
 		}
-		body := ui.Scroll(c.Key(m.page)).Grow(1).FillWidth().Padding(7, 1)
+		body := ui.Scroll(c.Key(m.page)).Grow(1).FillWidth().Padding(7, 12, 7, 1)
 		if t.Radius == 0 {
 			body.Background(paper(c)).Border(1, t.Border).Padding(9, 15)
 		}
@@ -259,7 +259,7 @@ func (m *manager) details(c *ui.Context, task scheduler.Task) {
 func property(c *ui.Context, label, value string) {
 	ui.Row(c).FillWidth().Padding(6, 0).Gap(8).AlignItems(ui.Start).Children(func() {
 		ui.Text(c, label).Width(82).Shrink(0).TextColor(c.Theme().TextMuted)
-		ui.Text(c, value).Grow(1).Basis(0).Selectable()
+		ui.Text(c, value).Grow(1).Basis(0).MinWidth(0).Selectable()
 	})
 }
 
@@ -314,25 +314,31 @@ func overview(c *ui.Context, task scheduler.Task, details *instance.Details) {
 	property(c, "监管程序", task.Command)
 }
 
-func (m *manager) process(c *ui.Context, task scheduler.Task) {
-	cfg := task.Config
+func previewHeader(c *ui.Context, label, summary, suffix string, visible *bool) {
 	ui.Row(c).FillWidth().Gap(8).Padding(6, 0).Children(func() {
-		ui.Text(c, "启动参数").Width(82).TextColor(c.Theme().TextMuted)
-		ui.Text(c, fmt.Sprintf("%d 个参数", len(cfg.Arguments)))
-		if len(cfg.Arguments) > 0 {
-			action := "显示"
-			if m.showArgs {
-				action = "隐藏"
-			}
-			if ui.Button(c, action).Clicked() {
-				m.showArgs = !m.showArgs
-			}
+		ui.Text(c, label).Width(82).TextColor(c.Theme().TextMuted)
+		ui.Text(c, summary)
+		action := "显示"
+		if *visible {
+			action = "隐藏"
+		}
+		if ui.Button(c, action+suffix).Clicked() {
+			*visible = !*visible
 		}
 	})
-	if m.showArgs && len(cfg.Arguments) > 0 {
-		ui.Text(c, formatArguments(cfg.Arguments)).Selectable().FillWidth().Padding(5, 0, 10, 0)
+}
+
+func (m *manager) process(c *ui.Context, task scheduler.Task) {
+	cfg := task.Config
+	if len(cfg.Arguments) == 0 {
+		property(c, "启动参数", "0 个参数")
+	} else {
+		previewHeader(c, "启动参数", fmt.Sprintf("%d 个参数", len(cfg.Arguments)), "", &m.showArgs)
+		if m.showArgs {
+			ui.Text(c, formatArguments(cfg.Arguments)).Selectable().FillWidth().Padding(5, 0, 10, 0)
+		}
 	}
-	property(c, "环境变量", environmentText(cfg.Environment))
+	m.environment(c, cfg.Environment)
 	ui.Divider(c)
 	property(c, "标准输入", cmp.Or(cfg.Stdin, "NUL"))
 	property(c, "标准输出", cmp.Or(cfg.Stdout, "NUL"))
@@ -340,21 +346,24 @@ func (m *manager) process(c *ui.Context, task scheduler.Task) {
 	property(c, "计划任务", `\Backrun\`+task.Name)
 }
 
-func environmentText(rules []config.EnvVar) string {
+func (m *manager) environment(c *ui.Context, rules []config.EnvVar) {
 	if len(rules) == 0 {
-		return "继承"
+		property(c, "环境变量", "继承")
+		return
 	}
-	var labels []string
+	summary := fmt.Sprintf("%d 条规则", len(rules))
+	if slices.ContainsFunc(rules, func(v config.EnvVar) bool { return !v.Unset }) {
+		previewHeader(c, "环境变量", summary, "值", &m.showEnv)
+	} else {
+		property(c, "环境变量", summary)
+	}
 	for _, v := range rules {
-		action := "设置"
-		if v.Expand {
-			action = "展开"
-		} else if v.Unset {
-			action = "屏蔽"
+		assignment := v.Name
+		if m.showEnv && !v.Unset {
+			assignment += "=" + v.Value
 		}
-		labels = append(labels, v.Name+"（"+action+"）")
+		property(c, envAction(v), assignment)
 	}
-	return strings.Join(labels, "、")
 }
 
 func (m *manager) checkPage(c *ui.Context, t scheduler.Task) {

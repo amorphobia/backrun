@@ -31,7 +31,7 @@ type taskInfo struct {
 	Executable       string       `json:"executable"`
 	Arguments        []string     `json:"arguments"`
 	WorkingDirectory string       `json:"workingDirectory"`
-	Environment      []envSummary `json:"environment"`
+	Environment      []envDetails `json:"environment"`
 	Stdin            string       `json:"stdin"`
 	Stdout           string       `json:"stdout"`
 	Stderr           string       `json:"stderr"`
@@ -112,7 +112,7 @@ func describeTask(t scheduler.Task) taskInfo {
 	return taskInfo{
 		taskStatus: describeStatus(t), Description: t.Config.Description,
 		Executable: t.Config.Executable, Arguments: t.Config.Arguments, WorkingDirectory: values["working-directory"],
-		Environment: summarizeEnv(t.Config),
+		Environment: describeEnv(t.Config.Environment),
 		Stdin:       values["stdin"], Stdout: values["stdout"], Stderr: values["stderr"],
 		Restart: values["restart"], RestartDelay: values["restart-delay"],
 		Supervisor: t.Command, TaskPath: scheduler.TaskPath(t.Name),
@@ -152,7 +152,7 @@ func info(out io.Writer, t scheduler.Task, asJSON bool) error {
 监管程序    %s
 计划任务    %s
 %s`, item.Name, cmp.Or(singleLine(item.Description), "（无）"), item.State, item.Autostart,
-		item.Executable, argumentText(item.Arguments), item.WorkingDirectory, envText(item.Environment),
+		item.Executable, argumentText(item.Arguments), item.WorkingDirectory, envInfoText(item.Environment),
 		item.Stdin, item.Stdout, item.Stderr, item.Restart, item.RestartDelay,
 		last, result, item.Supervisor, item.TaskPath, runtimeText(t, item.Runtime, "    "))
 	return err
