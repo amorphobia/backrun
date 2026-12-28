@@ -357,8 +357,8 @@ func (m *manager) process(c *ui.Context, task scheduler.Task) {
 	m.environment(c, cfg.Environment)
 	ui.Divider(c)
 	property(c, "标准输入", cmp.Or(cfg.Stdin, "NUL"))
-	property(c, "标准输出", cmp.Or(cfg.Stdout, "NUL"))
-	property(c, "标准错误", cmp.Or(cfg.Stderr, "NUL"))
+	m.outputRow(c, task, "stdout", "标准输出", cfg.Stdout)
+	m.outputRow(c, task, "stderr", "标准错误", cfg.Stderr)
 	property(c, "计划任务", `\Backrun\`+task.Name)
 }
 

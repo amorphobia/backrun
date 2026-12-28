@@ -63,20 +63,6 @@ func Check(t scheduler.Task, preview bool) ([]CheckResult, error) {
 	}, nil
 }
 
-// Even Stat can open a handle to a named pipe or a device on Windows.
-func specialPath(path string) bool {
-	path = filepath.FromSlash(path)
-	volume := filepath.VolumeName(path)
-	rest := strings.TrimLeft(path[len(volume):], `\`)
-	volume = strings.ToUpper(volume)
-	if strings.HasPrefix(volume, `\\.\`) || strings.HasPrefix(volume, `\\?\`) ||
-		strings.HasSuffix(volume, `\PIPE`) || strings.HasSuffix(volume, `\MAILSLOT`) {
-		return true
-	}
-	// IsLocal also recognizes reserved DOS device names such as CON and COM1.
-	return rest != "" && !filepath.IsLocal(rest)
-}
-
 func checkPath(key, path string, self os.FileInfo) CheckResult {
 	output := key == "stdout" || key == "stderr"
 	if (key == "stdin" || output) && path == "" {
@@ -85,7 +71,7 @@ func checkPath(key, path string, self os.FileInfo) CheckResult {
 	if !filepath.IsAbs(path) {
 		return CheckResult{key, "error", path, "需要绝对路径"}
 	}
-	if specialPath(path) {
+	if config.IsSpecialPath(path) {
 		return CheckResult{key, "warning", path, "跳过设备或特殊路径检查"}
 	}
 	info, err := os.Stat(path)

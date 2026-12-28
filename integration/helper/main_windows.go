@@ -68,6 +68,12 @@ func main() {
 	}
 	hold, err := time.ParseDuration(os.Args[3])
 	check(err)
+	if os.Args[2] == "editor" {
+		// T25 needs a completion marker independent of inherited console I/O.
+		time.Sleep(hold)
+		record("editor", nil)
+		return
+	}
 	if os.Args[2] == "child" {
 		record("child", nil)
 		time.Sleep(hold)

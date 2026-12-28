@@ -14,6 +14,7 @@ import (
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
 	"github.com/amorphobia/backrun/internal/eventlog"
+	"github.com/amorphobia/backrun/internal/logfile"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/winargs"
 )
@@ -52,7 +53,7 @@ func singleLine(value string) string {
 	return value
 }
 
-func printLog(out io.Writer, entries []eventlog.Entry, r Request) error {
+func printEvents(out io.Writer, entries []eventlog.Entry, r Request) error {
 	// Read has already selected the newest matching entries, newest first.
 	if !r.Reverse {
 		slices.Reverse(entries)
@@ -115,12 +116,12 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 		return printVersion(out)
 	}
 	// Event history remains available even after a task is removed.
-	if r.Command == "log" {
+	if r.Command == "events" {
 		entries, err := eventlog.Read(eventlog.Query{Name: r.Name, System: r.System, Limit: r.Limit})
 		if err != nil {
 			return err
 		}
-		return printLog(out, entries, r)
+		return printEvents(out, entries, r)
 	}
 	// Finish reading the XML (possibly from another Backrun process)
 	// before opening the scheduler or taking the management lock.
@@ -130,6 +131,22 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 	s, err := core.Open(r.Command, r.Name)
 	if err != nil {
 		return err
+	}
+	if r.Command == "log" {
+		t, err := s.Get(r.Name)
+		// A terminal editor can block until the user exits. Release COM first.
+		s.Close()
+		if err != nil {
+			return err
+		}
+		path, stream, err := logfile.Select(t.Config, r.Stream)
+		if err != nil {
+			return err
+		}
+		if d := core.Runtime(t); d != nil && slices.Contains(d.ChangedKeys, stream) {
+			fmt.Fprintf(diag, "提示：%s 的路径待重启生效。将打开已保存的路径，当前实例可能仍在写入旧文件。\n", stream)
+		}
+		return logfile.OpenCLI(path, r.GUI)
 	}
 	defer s.Close()
 	switch r.Command {

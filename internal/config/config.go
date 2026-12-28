@@ -45,6 +45,21 @@ func validText(s string) bool {
 	}) < 0
 }
 
+// IsSpecialPath identifies paths that should not be probed as ordinary files.
+// Even Stat can open a handle to a named pipe or a device on Windows.
+func IsSpecialPath(path string) bool {
+	path = filepath.FromSlash(path)
+	volume := filepath.VolumeName(path)
+	rest := strings.TrimLeft(path[len(volume):], `\`)
+	volume = strings.ToUpper(volume)
+	if strings.HasPrefix(volume, `\\.\`) || strings.HasPrefix(volume, `\\?\`) ||
+		strings.HasSuffix(volume, `\PIPE`) || strings.HasSuffix(volume, `\MAILSLOT`) {
+		return true
+	}
+	// IsLocal also recognizes reserved DOS device names such as CON and COM1.
+	return rest != "" && !filepath.IsLocal(rest)
+}
+
 func validatePath(path string) error {
 	if strings.TrimSpace(path) == "" || !validText(path) || strings.ContainsAny(path, "\"<>|*?") {
 		return errors.New("请指定有效的文件或目录路径")

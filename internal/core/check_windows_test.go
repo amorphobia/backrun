@@ -133,12 +133,12 @@ func TestCheckLockedStreams(t *testing.T) {
 
 func TestCheckSkipsDevices(t *testing.T) {
 	for _, path := range []string{`\\.\pipe\demo`, `//./pipe/name`, `\\server\PiPe\demo`, `\\.\PhysicalDrive0`, `D:\abc\COM1`, `D:\CON`} {
-		if !specialPath(path) {
+		if !config.IsSpecialPath(path) {
 			t.Errorf("would probe %q", path)
 		}
 	}
 	for _, path := range []string{`D:\`, `D:\abc\com.log`, `\\server\files\dir\x.txt`} {
-		if specialPath(path) {
+		if config.IsSpecialPath(path) {
 			t.Errorf("would skip %q", path)
 		}
 	}

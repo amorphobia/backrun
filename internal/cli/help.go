@@ -122,18 +122,32 @@ Running 包括首进程运行、后继进程运行和等待自动重启。
 		options: []option{jsonOption.withDescription("输出单个 JSON 对象，实例详情位于 runtime 字段")},
 	},
 	{
-		name: "log", usage: "[<name>] [options]", summary: "查看 Backrun 事件记录",
+		name: "events", usage: "[<name>] [options]", summary: "查看 Backrun 事件记录",
 		detail: `从 Windows 应用程序日志读取 Backrun 事件，默认同时显示程序和任务事件。
 指定任务名时只显示该任务的事件，忽略大小写，也可查询已删除任务的记录。
 先筛选并取最近的指定条数，再按从旧到新的顺序显示。JSON 使用相同顺序。
-不读取目标程序的标准输出或标准错误文件。` + jsonPlacement,
+打开目标程序的输出文件请使用 backrun log <name>。` + jsonPlacement,
 		options: []option{
 			{"-s", "--system", "", "只显示 Backrun 程序事件，不能与任务名同时使用"},
 			{"-n", "--limit", "<count>", "只显示最近的指定条数，省略或设为 0 时显示全部"},
 			{"-r", "--reverse", "", "从新到旧显示"},
 			jsonOption.withDescription("以 JSON 数组输出事件记录"),
 		},
-		example: "log\n  backrun log 本地服务 -n 10\n  backrun log -s -r\n  backrun log --limit 50 --json",
+		example: "events\n  backrun events 本地服务 -n 10\n  backrun events -s -r\n  backrun events --limit 50 --json",
+	},
+	{
+		name: "log", usage: "<name> [options]", summary: "用编辑器打开目标程序的输出文件",
+		detail: `默认打开标准输出文件，未配置时改用标准错误文件。-o 和 -e 只能选一个。
+使用任务已保存的路径。指定的输出流未配置或文件不存在时返回错误，不创建文件。
+优先使用当前终端的 EDITOR，其次使用系统目录中的 edit.exe，最后使用默认图形文本编辑器。
+选项可放在任务名前后。任务名以 - 开头时，请按“选项 -- 任务名”的顺序填写。
+0.14 起，查看 Backrun 事件记录请使用 backrun events。`,
+		options: []option{
+			{"-o", "--stdout", "", "只打开标准输出文件"},
+			{"-e", "--stderr", "", "只打开标准错误文件"},
+			{"-g", "--gui", "", "跳过 EDITOR 和 edit.exe，使用默认图形文本编辑器"},
+		},
+		example: "log 本地服务\n  backrun log 本地服务 -e -g\n  backrun log --stdout -- -worker",
 	},
 	{
 		name: "start", usage: "<name>", summary: "请求调度器启动任务",

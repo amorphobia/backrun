@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -27,13 +27,15 @@ function Wait-Result([scriptblock] $Condition, [string] $Message, [int] $Seconds
 
 # Explicitly wait and inspect each exit code. ArgumentList preserves the
 # Windows argv boundary even when the invoking shell would drop empty strings.
-function Invoke-CLI([string[]] $Argv, [switch] $Fail, [string] $Program = $runner, [switch] $CheckError, [ref] $ProcessID) {
+function Invoke-CLI([string[]] $Argv, [switch] $Fail, [string] $Program = $runner, [switch] $CheckError,
+    [ref] $ProcessID, [string] $Editor, [switch] $Details) {
     $info = [Diagnostics.ProcessStartInfo]::new($Program)
     $info.UseShellExecute = $false
     $info.WorkingDirectory = $scratch
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $info.StandardOutputEncoding = $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+    if ($Editor) { $info.Environment['EDITOR'] = $Editor }
     foreach ($arg in $Argv) { $info.ArgumentList.Add($arg) }
     $proc = [Diagnostics.Process]::Start($info)
     try {
@@ -52,6 +54,12 @@ function Invoke-CLI([string[]] $Argv, [switch] $Fail, [string] $Program = $runne
             Assert-Result ($proc.ExitCode -ne 0 -and $err.Length -gt 0) "Expected a nonzero exit and stderr for $Argv"
         } else {
             Assert-Result ($proc.ExitCode -eq 0) "Exit $($proc.ExitCode) for $Argv | $err"
+        }
+        if ($Details) {
+            return [pscustomobject]@{
+                Code = $proc.ExitCode; Diagnostic = $err; PID = $proc.Id
+                ExitMillis = ([DateTimeOffset] $proc.ExitTime).ToUnixTimeMilliseconds()
+            }
         }
         return $text
     } finally {
@@ -404,7 +412,7 @@ function Test-T10([string] $Name) {
     }
     $message = $events[0].Properties[0].Value
     Assert-Result ($message -notlike '*must-not-be-logged*' -and $message -match 'stdout.*Win32 32\b') 'Missing error code or arguments or environment leaked into event'
-    $history = @(Invoke-CLI @('log', $Name, '-j') | ConvertFrom-Json)
+    $history = @(Invoke-CLI @('events', $Name, '-j') | ConvertFrom-Json)
     Assert-Result ($history.Count -eq 1 -and $history[0].id -eq 104 -and $history[0].level -eq 'error' -and
         "[$Name] $($history[0].message)" -ceq $message) 'Failed launch logged a start or lost the original event'
     Write-Host "Application event 104: $message"
@@ -830,7 +838,7 @@ function Test-T19([string] $Name) {
 
 function Test-T20([string] $Name) {
     $normal = "$Name] O'Brien & 服务"
-    Assert-Result ((Invoke-CLI @('log', '-j', $Name)) -ceq '[]') 'Expected an empty event history'
+    Assert-Result ((Invoke-CLI @('events', '-j', $Name)) -ceq '[]') 'Expected an empty event history'
     New-Demo $normal -Extra @('must-not-be-logged')
     $null = Invoke-CLI @('set', $normal, 'env', 'BACKRUN_T20_HIDDEN=must-not-be-logged')
     $null = Invoke-CLI @('start', $normal)
@@ -847,19 +855,19 @@ function Test-T20([string] $Name) {
     $null = Invoke-CLI @('stop', $Name)
     Remove-Demo $Name
 
-    $records = @(Invoke-CLI @('log', '--json') | ConvertFrom-Json |
+    $records = @(Invoke-CLI @('events', '--json') | ConvertFrom-Json |
         Where-Object { $_.name -cin @($Name, $normal) })
     Assert-Result (($records.id -join ',') -ceq '301,302,301,303') 'Wrong lifecycle order, missing records or duplicate stop'
     foreach ($record in $records) {
         Assert-Result ($record.scope -ceq 'task' -and $record.level -ceq 'info' -and $record.time -and $record.message -and
             $record.message -notlike '*must-not-be-logged*') 'Missing lifecycle fields or sensitive values logged'
     }
-    $reverse = @(Invoke-CLI @('log', '--reverse', '-j', $normal) | ConvertFrom-Json)
+    $reverse = @(Invoke-CLI @('events', '--reverse', '-j', $normal) | ConvertFrom-Json)
     Assert-Result (($reverse.id -join ',') -ceq '302,301') 'Reverse order or named task scope incorrect'
-    $one = @(Invoke-CLI @('log', '-n', '1', $normal.ToLowerInvariant(), '-j') | ConvertFrom-Json)
+    $one = @(Invoke-CLI @('events', '-n', '1', $normal.ToLowerInvariant(), '-j') | ConvertFrom-Json)
     Assert-Result ($one.Count -eq 1 -and $one[0].name -ceq $normal -and $one[0].id -eq 302) 'Limit before name filter or deleted task history lost'
-    $text = Invoke-CLI @('log', $Name, '--limit=0')
-    $newest = Invoke-CLI @('log', $Name, '-r')
+    $text = Invoke-CLI @('events', $Name, '--limit=0')
+    $newest = Invoke-CLI @('events', $Name, '-r')
     Assert-Result ($text.Contains($Name) -and -not $text.Contains($normal) -and
         $text -match '(?s)\t301\t.*\t303\t' -and $newest -match '(?s)\t303\t.*\t301\t') 'Wrong task name or text order'
 }
@@ -877,22 +885,22 @@ function Test-T21([string] $Name) {
     $since = Get-Date
     $failed = $first = $second = 0
     $null = Invoke-CLI @('import', (Join-Path $scratch "$secret.xml")) -Fail -ProcessID ([ref] $failed)
-    $system = @(Invoke-CLI @('log', '-s', '-j') -ProcessID ([ref] $first) | ConvertFrom-Json)
-    $all = @(Invoke-CLI @('log', '-j') -ProcessID ([ref] $second) | ConvertFrom-Json)
+    $system = @(Invoke-CLI @('events', '-s', '-j') -ProcessID ([ref] $first) | ConvertFrom-Json)
+    $all = @(Invoke-CLI @('events', '-j') -ProcessID ([ref] $second) | ConvertFrom-Json)
     $events = @(Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$since} |
         Where-Object { $_.ProviderName -ceq 'Backrun' })
     $failure = @($events | Where-Object ProcessId -EQ $failed)
     Assert-Result (($failure.Id -join ',') -ceq '402,501,401' -and
         $failure[1].Properties[0].Value.Contains('import')) 'CLI failure lifecycle or command missing'
-    Assert-Result (@($events | Where-Object { $_.ProcessId -in @($first, $second) }).Count -eq 0) 'Log queries wrote new events'
+    Assert-Result (@($events | Where-Object { $_.ProcessId -in @($first, $second) }).Count -eq 0) 'Event queries wrote new events'
     Assert-Result (@($system | Where-Object { $_.scope -cne 'system' -or $_.name }).Count -eq 0) 'Task event in system-only history'
     foreach ($history in $system, $all) {
         $changes = @($history | Where-Object { $_.scope -ceq 'system' -and $_.message.Contains($Name) })
         Assert-Result (($changes.id -join ',') -ceq '403,404,405') 'Missing task change or preview logged a write'
         Assert-Result (@($history | Where-Object { $_.message.Contains($secret) }).Count -eq 0) 'Argument, environment or error details leaked'
     }
-    Assert-Result ((Invoke-CLI @('log', $Name, '-j')) -ceq '[]') 'Named task history included management events'
-    $null = Invoke-CLI @('log', '--system', $Name) -Fail
+    Assert-Result ((Invoke-CLI @('events', $Name, '-j')) -ceq '[]') 'Named task history included management events'
+    $null = Invoke-CLI @('events', '--system', $Name) -Fail
 }
 
 function Wait-RuntimePhase([string] $Name, [string] $Phase) {
@@ -1079,7 +1087,7 @@ function Test-T24([string] $Name) {
     [IO.File]::WriteAllText((Join-Path $scratch "$Name.release-$($run.PID)"), '')
     Wait-Ready $Name 23
     Assert-Result (@(Get-Observations $Name).Count -eq 4) 'Expected one initial launch and exactly three retries'
-    $events = @(Invoke-CLI @('log', $Name, '-j') | ConvertFrom-Json)
+    $events = @(Invoke-CLI @('events', $Name, '-j') | ConvertFrom-Json)
     $limit = @($events | Where-Object id -EQ 105)
     Assert-Result (202 -in $events.id -and $limit.Count -eq 1 -and $limit[0].level -ceq 'error' -and
         $limit[0].message -match '3.*23') 'Missing retry warning, limit or final exit code in the task log'
@@ -1115,6 +1123,59 @@ function Test-T24([string] $Name) {
     $null = Invoke-CLI @('stop', $stable)
     Assert-Result (@(Get-Observations $stable).Count -eq 2 -and !(Test-Alive $first.Parent)) 'Stop did not interrupt the retry'
     Remove-Demo $stable
+}
+
+function Test-T25([string] $Name) {
+    # Only the CLI under test gets EDITOR. Never launch the user's real editor.
+    $editor = '"{0}" "{1}" editor 250ms --flag "带 空格"' -f $helper, (Join-Path $scratch $Name)
+    $outFile = Join-Path $scratch 'T25 输出 & (1).log'
+    $errFile = Join-Path $scratch 'T25 错误.err'
+
+    function Assert-Editor([string[]] $Argv, [string] $Path, [switch] $Changed) {
+        $result = Invoke-CLI (@('log') + $Argv) -Editor $editor -Details
+        $seen = @(Get-Observations $Name 'editor' | Where-Object Parent -EQ $result.PID)
+        Assert-Result ($seen.Count -eq 1 -and $seen[0].Millis -le $result.ExitMillis) "CLI did not wait for one EDITOR invocation for $Argv"
+        $received = $seen[0].Arguments
+        Assert-Result ($received.Count -eq 3 -and $received[0] -ceq '--flag' -and $received[1] -ceq '带 空格' -and
+            $received[2] -ceq $Path) "Unexpected editor arguments for $Argv"
+        if ($Changed) {
+            Assert-Result ($result.Diagnostic.Contains('stdout') -and $result.Diagnostic.Contains('已保存')) 'Missing pending output path warning'
+        } else {
+            Assert-Result (!$result.Diagnostic) "Unexpected editor warning for $Argv"
+        }
+    }
+
+    New-Demo $Name -Extra @('--probe-runtime')
+    $null = Invoke-CLI @('log', $Name) -Editor $editor -Fail
+    $null = Invoke-CLI @('set', $Name, 'stderr', $errFile)
+    [IO.File]::WriteAllText($errFile, 'errors')
+    $null = Invoke-CLI @('log', $Name, '-o') -Editor $editor -Fail
+    Assert-Editor @($Name) $errFile
+    $null = Invoke-CLI @('set', $Name, 'stdout', $outFile)
+    $null = Invoke-CLI @('log', $Name) -Editor $editor -Fail
+    Assert-Result (!(Test-Path -LiteralPath $outFile)) 'Missing stdout was created'
+    [IO.File]::WriteAllText($outFile, 'output')
+    $before = (Get-Task $Name).Xml
+    foreach ($flag in '-s', '-j', '--reverse', '--limit=2') {
+        $bad = Invoke-CLI @('log', $Name, $flag) -Editor $editor -Fail -Details
+        Assert-Result ($bad.Code -eq 2) "log still accepts event flag $flag"
+    }
+    Assert-Result (@(Get-Observations $Name 'editor').Count -eq 1) 'An invalid request opened the editor'
+    Assert-Editor @($Name) $outFile
+    Assert-Editor @('-o', $Name) $outFile
+    Assert-Editor @($Name, '--stdout') $outFile
+    Assert-Editor @($Name, '-e') $errFile
+    Assert-Editor @('--stderr', '--', $Name) $errFile
+    Assert-Result ((Get-Task $Name).Xml -ceq $before -and [IO.File]::ReadAllText($outFile) -ceq 'output' -and
+        [IO.File]::ReadAllText($errFile) -ceq 'errors') 'log modified the task or its output files'
+
+    $null = Invoke-CLI @('start', $Name)
+    $null = Wait-Observation $Name
+    $null = Invoke-CLI @('set', $Name, 'stdout', $errFile)
+    Assert-Editor @($Name) $errFile -Changed
+    Assert-Editor @('-e', $Name) $errFile
+    $null = Invoke-CLI @('stop', $Name)
+    Remove-Demo $Name
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

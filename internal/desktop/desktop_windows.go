@@ -50,6 +50,7 @@ type manager struct {
 	showHistory              bool
 	checks                   []core.CheckResult
 	events                   eventPanel
+	outputs                  outputActions
 	warnings                 []error
 	busy, message            string
 	loadErr                  error
@@ -62,6 +63,7 @@ type manager struct {
 func newManager() *manager {
 	m := &manager{selected: -1}
 	m.events.read = m.readEvents
+	m.outputs = outputActions{lookup: m.lookupOutputApps, open: m.openOutput}
 	m.list.Selected = &m.selected
 	m.list.Label = func(i int) string { return m.tasks[i].Name }
 	// Dispatch outside the frame. Native dialogs can run a nested event loop.
@@ -150,6 +152,7 @@ func (m *manager) perform(action string, t scheduler.Task) {
 	case "refresh":
 		m.message, m.checks = "", nil
 		m.events.current = nil
+		m.outputs.cache = nil
 		if !m.refreshing {
 			m.refresh("")
 		}

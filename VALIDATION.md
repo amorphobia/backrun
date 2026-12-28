@@ -2,6 +2,15 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-28 0.14 事件查询改名和应用输出文件打开方式
+
+- 基于 `42f0739` 执行 `go generate .` 并构建。CLI 和 Windows 文件版本均为 `0.14.0`，修订后的测试程序为 12,747,776 字节，SHA-256 为 `1bc11fe8929e168a4769e3bc14fa9e7baf9969b59baf46a6e628cda9a53a6ade`。替换程序文件后，原有的 6 个 Backrun 实例均继续运行。
+- 全量 Go 测试、`go vet ./...`、`go vet ./assets/generate.go` 及 cli、config、core、desktop、logfile 的竞态检测通过。测试覆盖编辑器优先级、带参数的 `EDITOR`、批处理启动器、特殊字符路径和不存在的文件。
+- [T02](scripts/Test-Terminal.ps1) 验证三个终端及 20 个命令的帮助。直调帮助及缺参 `add` 分别返回 0 和 2。Windows PowerShell 5.1 的错误重定向保留 Shell 格式。旧事件选项传给 `log` 时返回 2。
+- Windows 11 普通账户下的 [T10、T20、T21、T24、T25](integration/Test-Windows.ps1) 通过。改名后的 `events` 保留原来的筛选、排序、JSON 和查询只读行为。T25 在临时任务中使用模拟编辑器核对默认 stdout、stderr 回退、显式选流、等待退出、参数和路径传递、缺文件不创建、运行中修改路径的提示。修订默认编辑器和菜单后复测 T02 和 T25。
+- 本机 `.txt` 和 `.log` 均关联 Sublime Text。确认默认按钮解析出正确的可执行文件，并在实际启动步骤换用临时接收程序，核对含中文、空格、`&` 和 `%` 的完整文件名。默认编辑器启动失败时返回原错误。使用系统应用和图标验证明暗两种配色，复测同扩展名列表复用、并发请求、查询失败重试及手动刷新。
+- 查询本机 Windows 为日志扩展名和 `.txt` 推荐的应用，并将实际 Shell 文件数据对象传给模拟处理器。MyGo 离线验证两种风格的分体按钮、长菜单、同名应用、窄窗口和配置待生效提示。未启动用户的图形编辑器，未在 Windows Server 上实测。
+
 ## 2026-12-28 0.13 自动重启策略
 
 - 基于 `efc46df` 执行 `go generate .` 并构建。CLI 和 Windows 文件版本均为 `0.13.0`，测试程序为 12,396,032 字节，SHA-256 为 `54371ded810cef1fddc54009766508c4db525f810cdd67829ca3508c749978d1`。

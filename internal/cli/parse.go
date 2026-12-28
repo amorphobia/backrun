@@ -14,6 +14,8 @@ type Request struct {
 	Help, JSON                     bool
 	System, Reverse                bool
 	Limit                          int
+	Stream                         string
+	GUI                            bool
 	File                           string
 	Force, Replace, DryRun, Rebind bool
 	Config                         config.Config
@@ -71,7 +73,7 @@ func Parse(args []string) (Request, error) {
 	case "add":
 		err := r.parseAdd(cmd, args[1:])
 		return r, err
-	case "list", "info", "status", "check", "log", "import", "export", "repair":
+	case "list", "info", "status", "check", "events", "log", "import", "export", "repair":
 		err := r.parseMixed(cmd, args[1:])
 		return r, err
 	}

@@ -55,6 +55,13 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 			r.System = true
 		case "--reverse":
 			r.Reverse = true
+		case "--gui":
+			r.GUI = true
+		case "--stdout", "--stderr":
+			if r.Stream != "" {
+				return errors.New("--stdout 和 --stderr 不能同时使用")
+			}
+			r.Stream = strings.TrimPrefix(opt.long, "--")
 		case "--limit":
 			if !inline && len(args) > 0 {
 				value, args = args[0], args[1:]
@@ -83,9 +90,9 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 			return errors.New("list 不接受任务名")
 		}
 		return nil
-	case "info", "status", "check", "repair", "log":
+	case "info", "status", "check", "repair", "events", "log":
 		if len(operands) == 0 {
-			if r.Command != "repair" && r.Command != "log" {
+			if r.Command != "repair" && r.Command != "events" {
 				return fmt.Errorf("%s 需要一个任务名", r.Command)
 			}
 			if r.Rebind {

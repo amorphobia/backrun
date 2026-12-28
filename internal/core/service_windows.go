@@ -28,7 +28,7 @@ func open(command, name string, createFolder bool) (*Service, error) {
 	s := new(Service)
 	var err error
 	switch command {
-	case "list", "get", "status", "info", "export", "check":
+	case "list", "get", "status", "info", "export", "check", "log":
 	default:
 		s.unlock, err = acquire("manage", 20000)
 		if err != nil {

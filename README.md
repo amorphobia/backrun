@@ -4,6 +4,8 @@
 
 目标平台为 Windows 11 和 Windows Server 2022 Desktop Experience。使用普通账户，无需安装或保存密码。机器上的任务计划程序必须允许当前用户在 `\Backrun` 下注册任务。程序不会提权或调整 ACL。实测环境及尚未验证的部分见 [Windows 验收记录](VALIDATION.md)。
 
+> **0.14 命令变更**　查询 Backrun 事件的命令已从 `log` 改名为 `events`，旧脚本请同步修改。`backrun log <name>` 现在会打开应用的输出文件。详见[版本说明](CHANGELOG.md)。
+
 ## 快速开始
 
 将 `backrun.exe` 放在打算长期使用的位置。双击打开[任务管理窗口](#图形界面)，点击“新建任务”，填写名称和目标程序，保存后点击“启动”。也可以在 EXE 所在目录的 PowerShell 7 中运行以下命令，请替换示例程序和目录。
@@ -19,7 +21,8 @@
 .\backrun.exe start "本地服务"
 .\backrun.exe status "本地服务"
 .\backrun.exe info "本地服务"
-.\backrun.exe log "本地服务" -n 20
+.\backrun.exe events "本地服务" -n 20
+.\backrun.exe log "本地服务" --stderr
 .\backrun.exe list -j | ConvertFrom-Json
 ```
 
@@ -33,6 +36,8 @@
 
 双击或无参数启动会打开 Backrun 主窗口。左侧列出当前用户可管理的任务，右侧显示所选任务的概览、启动配置、运行检查和事件记录。概览中显示调度器状态及[当前运行实例](#当前运行实例)。窗口在前台时约每 5 秒刷新一次，也可以按 `F5` 手动刷新。点击“检查运行条件”执行一次只读检查。
 
+- 在“启动配置”中，标准输出和标准错误旁的“打开”按钮显示默认文本编辑器的图标，悬停可查看应用名称。点击下拉箭头可选用 Windows 为该扩展名和 `.txt` 推荐的应用，也可选择其他应用、打开所在文件夹或复制路径。未配置文件时按钮禁用。
+- 首次展开菜单时读取对应扩展名的推荐应用，后续打开同类文件会复用列表和图标。定时刷新保留缓存。安装新编辑器或更改默认应用后，点击“刷新”或按 `F5` 可更新打开方式。
 - 打开“事件记录”，选择“当前任务”“全部事件”或“程序事件”。每个视图显示最近 50 条，最新的排在最前。切换左侧任务会恢复按名称筛选。点击“刷新事件”或按 `F5` 重新读取。任务列表为空或调度器不可用时，点击“查看事件记录”仍可浏览全部事件和程序事件。
 - 按 `Ctrl+N` 新建，双击任务或按列表中的 `Enter` 编辑。独立弹窗打开期间，主窗口暂停接收操作。按 `Ctrl+S` 保存，按 `Esc` 或点击“取消”关闭。有未保存的修改时会要求确认。已有任务的名称不可更改。
 - 在“基本设置”中选择目标程序，工作目录留空使用目标程序所在目录。手填相对路径以 Backrun 的当前工作目录为基准。“标准流”留空使用 `NUL`，浏览可选已有文件，新日志路径请手填并先创建父目录。
@@ -71,7 +76,8 @@
 | `list [-j \| --json]` | 列出可管理任务。JSON 输出为数组，警告单独写入 stderr。 |
 | `info <name> [-j \| --json]` | 查看完整配置、启动参数、注册路径及 `status` 的全部信息。 |
 | `status <name> [-j \| --json]` | 查看调度器状态、当前运行实例、登录自启、上次运行时间和结果。 |
-| `log [<name>] [options]` | 按时间从旧到新查看 [Backrun 事件](#退出码和事件日志)。支持按任务名或程序级筛选、倒序、限制条数和 JSON 输出。 |
+| `events [<name>] [options]` | 按时间从旧到新查看 [Backrun 事件](#退出码和事件日志)。支持按任务名或程序级筛选、倒序、限制条数和 JSON 输出。 |
+| `log <name> [options]` | 用编辑器[打开应用输出文件](#打开应用输出文件)。默认优先标准输出。 |
 | `start <name>` | 请求按需启动。已有实例时不重复启动。 |
 | `stop <name>` | 停止监管器和 Job 内的进程，保留任务定义和登录设置。 |
 | `restart <name>` | 等待旧实例停止后请求启动。超时返回错误。 |
@@ -85,7 +91,7 @@
 | `check <name> [-j \| --json]` | 只读检查任务定义、监管程序、目标程序、工作目录和三个标准流。 |
 | `repair [<name>] [options]` | 修复失效的监管程序路径，支持预览和单个任务的显式重新绑定。 |
 
-`info`、`status`、`check` 和 `log` 都允许把 `-j` 或 `--json` 放在任务名前后。例如 `backrun status demo -j` 和 `backrun status --json demo` 等价。`list` 不接受任务名。每条命令只能指定一次 JSON 选项。
+`info`、`status`、`check` 和 `events` 都允许把 `-j` 或 `--json` 放在任务名前后。例如 `backrun status demo -j` 和 `backrun status --json demo` 等价。`list` 不接受任务名。每条命令只能指定一次 JSON 选项。
 
 名称不能包含路径分隔符、控制字符、首尾空白、末尾句点或 Windows 保留文件名。可用长度也受调度器路径限制。如果任务名以 `-` 开头，请在名称前加 `--`。查询时把选项放在 `--` 之前，例如 `backrun status -j -- -worker`。
 
@@ -220,7 +226,7 @@ backrun add demo D:\Tools\worker.exe --restart on-failure --restart-delay 5s --r
 
 - 一轮从首进程启动算到整个进程树结束，包含接棒进程的运行时间，等待重启的时间不计入。运行达到稳定时长时，连续次数归零，下次重启恢复初始延迟。累计次数保持不变。
 - 两项限制可以单独使用。`backrun reset demo restart-max-delay` 恢复固定延迟，`backrun reset demo restart-limit` 取消次数上限。调整初始延迟和最大延迟时，每次 `set` 都要满足最大延迟不小于初始延迟。
-- `backrun info demo -j` 顶层的 `restartDelay`、`restartMaxDelay`、`restartLimit`、`restartResetAfter` 是已保存的设置。未启用退避时，`restartMaxDelay` 为空字符串。查看当前实例使用 `backrun status demo -j`，查看触限原因使用 `backrun log demo`。
+- `backrun info demo -j` 顶层的 `restartDelay`、`restartMaxDelay`、`restartLimit`、`restartResetAfter` 是已保存的设置。未启用退避时，`restartMaxDelay` 为空字符串。查看当前实例使用 `backrun status demo -j`，查看触限原因使用 `backrun events demo`。
 - 达到上限时，任务结果仍为最后一轮首进程的退出码。使用 `always` 时该值可能为 0。配置错误、进程创建失败等启动错误会直接结束监管器。
 
 ## 任务环境变量
@@ -385,26 +391,43 @@ $report.checks | Where-Object level -ne 'ok'
 
 `-b` 或 `--rebind` 只允许指定一个已停止、归属明确的任务。它只更新监管程序路径，保留应用配置、参数、环境变量及登录自启。运行中、排队中和状态未知的任务会拒绝重绑。命令不会自动启停任务，如需启动请执行 `.\backrun.exe start demo`。
 
+### 打开应用输出文件
+
+```powershell
+backrun log demo
+backrun log demo --stdout
+backrun log demo -e -g
+backrun log --gui --stderr demo
+```
+
+默认打开已配置的 `stdout` 文件。仅在未配置 `stdout` 时回退到 `stderr`。`-o` / `--stdout` 和 `-e` / `--stderr` 可显式指定其中一个流。未配置所选流、文件不存在或路径指向目录时会报错。Backrun 不会创建文件或补录输出。两个流写入同一文件时，打开的是同一份内容。
+
+CLI 优先使用当前终端的 `EDITOR`，支持带参数的命令，如 `$env:EDITOR = 'code --wait'`。带空格的程序路径可用双引号包裹。Backrun 等待编辑器命令退出，命令配置错误或运行失败时报告错误。任务自身的环境变量不参与选择编辑器。
+
+未设置 `EDITOR` 时，CLI 尝试运行 Windows 系统目录中的 `edit.exe`。该文件不存在时，使用当前用户的 `.txt` 默认应用。`-g` / `--gui` 和 GUI 的“打开”按钮直接使用这一默认应用。没有指定默认应用时使用记事本。若已指定的编辑器启动失败，Backrun 会提示应用名称和失败原因。
+
+命令和 GUI 都使用任务已保存的路径。如果该路径有待重启的修改，会提示当前实例可能仍在写入旧文件。编辑器可以修改原文件，查看时请避免覆盖正在追加的日志。
+
 ### 退出码和事件日志
 
 管理命令成功返回 0，语法或参数错误返回 2，操作失败返回 1。错误写 stderr。监管器正常结束时返回首进程的退出码。配置、进程、Job 和重定向错误分别返回 `0xE0000065` 到 `0xE0000068`，启动错误不会无限重试。
 
-`log` 读取本机 Windows 应用程序日志中来源为 `Backrun`、当前账户有权查看的事件。它不会连接任务计划程序，也不会读取目标程序的 `stdout` 或 `stderr` 文件。
+`events` 读取本机 Windows 应用程序日志中来源为 `Backrun`、当前账户有权查看的事件。它不会连接任务计划程序，也不会读取目标程序的 `stdout` 或 `stderr` 文件。
 
 ```powershell
-.\backrun.exe log
-.\backrun.exe log "本地服务"
-.\backrun.exe log -s
-.\backrun.exe log --system --reverse -n 20
-.\backrun.exe log -n 20
-.\backrun.exe log "本地服务" --limit 10 --json | ConvertFrom-Json
+.\backrun.exe events
+.\backrun.exe events "本地服务"
+.\backrun.exe events -s
+.\backrun.exe events --system --reverse -n 20
+.\backrun.exe events -n 20
+.\backrun.exe events "本地服务" --limit 10 --json | ConvertFrom-Json
 ```
 
 默认显示程序和任务两类事件。指定任务名时只显示该任务的监管器事件，按完整名称匹配，忽略大小写。查询结果可能包含本机其他账户或以前同名任务的事件。删除任务后仍能查询 Windows 保留的历史。
 
 - `-s` 或 `--system` 只看 Backrun 自身的程序事件，不能同时指定任务名。创建、修改和删除任务属于程序事件。
 - `-n` 或 `--limit` 先从筛选结果中取最近的指定条数。省略或设为 `0` 时不限制条数。
-- CLI 默认从旧到新显示，`-r` 或 `--reverse` 改为从新到旧。例如 `log -n 20` 和 `log -n 20 -r` 选中相同的 20 条记录，显示顺序相反。
+- CLI 默认从旧到新显示，`-r` 或 `--reverse` 改为从新到旧。例如 `events -n 20` 和 `events -n 20 -r` 选中相同的 20 条记录，显示顺序相反。
 - `-j` 或 `--json` 按相同顺序输出 JSON 数组。每条包含带时区的时间 `time`、级别 `level`（`info`、`warning`、`error` 或 `unknown`）、事件号 `id`、类别 `scope`（`task` 或 `system`）、任务名 `name`（程序事件为空）和详情 `message`。没有匹配记录时返回 `[]`，读取失败时返回 1 并将错误写入 stderr。
 
 | 事件 ID | 级别 | 含义 |
@@ -421,7 +444,7 @@ $report.checks | Where-Object level -ne 'ok'
 | 501 | 错误 | CLI 参数解析或命令执行失败。 |
 | 502 | 错误 | GUI 运行或操作失败。连续刷新时遇到同一次调度器故障，只记录首次失败。 |
 
-查询日志不会产生新事件。帮助、版本查询和调度器内部的 `run` 不写程序启停事件。程序失败事件只记录操作阶段和可用的系统错误码，完整错误显示在终端或窗口中。事件日志可能被同机其他账户读取，请勿在任务名称中包含敏感信息。
+查询事件不会产生新事件。帮助、版本查询和调度器内部的 `run` 不写程序启停事件。程序失败事件只记录操作阶段和可用的系统错误码，完整错误显示在终端或窗口中。事件日志可能被同机其他账户读取，请勿在任务名称中包含敏感信息。
 
 每个监管实例对相同事件 ID 每分钟最多写一次。日志写入失败不会改变任务结果。在任务计划程序中直接结束实例或强制终止监管器时，可能没有停止记录。Backrun 不安装系统级事件源或消息资源，事件查看器可能提示找不到描述，可在“Windows 日志 → 应用程序”的事件“详细信息”中查看原始字符串。
 
@@ -467,7 +490,7 @@ go build -trimpath -ldflags="-s -w" -o dist/backrun.exe .
 .\integration\Test-Windows.ps1 -Exe .\dist\backrun.exe -Cases T12 -DesktopSeconds 60
 ```
 
-第二条命令覆盖 T03–T11 和 T13–T24，会在 `\Backrun` 下创建唯一命名的临时任务，运行自建演示进程，检查归属后清理。若有其他任务，T11 会跳过全局修复。T13–T15 分别验证注册选项与参数透传、任务详情、环境变量管理。T16–T17 验证 XML 往返、预览、替换保护、相对路径和管道复制。T18 核对运行条件报告和只读行为。T19 使用独立 EXE 副本验证按名修复和重新绑定。T20 验证任务事件、筛选和排序。T21 验证程序事件、错误信息脱敏和查询只读性。T22 验证运行实例详情、进程接棒、等待自动重启、重启计数和停止后的状态。T23 验证目标程序和参数编辑、配置还原、监管器版本差异及自动重试和手动重启时的配置生效行为。T24 验证指数退避、触限停止、稳定运行后重置、配置变更和等待期间手动停止。
+第二条命令覆盖 T03–T11 和 T13–T25，会在 `\Backrun` 下创建唯一命名的临时任务，运行自建演示进程，检查归属后清理。若有其他任务，T11 会跳过全局修复。T13–T15 分别验证注册选项与参数透传、任务详情、环境变量管理。T16–T17 验证 XML 往返、预览、替换保护、相对路径和管道复制。T18 核对运行条件报告和只读行为。T19 使用独立 EXE 副本验证按名修复和重新绑定。T20 验证任务事件、筛选和排序。T21 验证程序事件、错误信息脱敏和查询只读性。T22 验证运行实例详情、进程接棒、等待自动重启、重启计数和停止后的状态。T23 验证目标程序和参数编辑、配置还原、监管器版本差异及自动重试和手动重启时的配置生效行为。T24 验证指数退避、触限停止、稳定运行后重置、配置变更和等待期间手动停止。T25 用模拟编辑器验证输出流选择、路径传递、错误处理、等待编辑器退出以及待生效路径提示。
 
 T20、T21 和 T24 需要允许读写 Windows 应用程序日志。测试产生的事件按系统保留策略清理。
 

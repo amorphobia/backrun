@@ -31,16 +31,21 @@ func TestParseCommands(t *testing.T) {
 		{[]string{"--version"}, Request{Command: "version"}},
 		{[]string{"-v"}, Request{Command: "version"}},
 		{[]string{"check", name}, Request{Command: "check", Name: name}},
-		{[]string{"log"}, Request{Command: "log"}},
+		{[]string{"events"}, Request{Command: "events"}},
+		{[]string{"events", name}, Request{Command: "events", Name: name}},
+		{[]string{"events", "-n", "0", "-j"}, Request{Command: "events", JSON: true}},
+		{[]string{"events", name, "--limit=3"}, Request{Command: "events", Name: name, Limit: 3}},
+		{[]string{"events", "-n", "7", name, "--json"}, Request{Command: "events", Name: name, JSON: true, Limit: 7}},
+		{[]string{"events", "-j", "--", "--limit"}, Request{Command: "events", Name: "--limit", JSON: true}},
+		{[]string{"events", "-s", "-r", "-n", "5", "-j"}, Request{Command: "events", System: true, Reverse: true, Limit: 5, JSON: true}},
+		{[]string{"events", "--system", "--limit=2"}, Request{Command: "events", System: true, Limit: 2}},
+		{[]string{"events", name, "--reverse"}, Request{Command: "events", Name: name, Reverse: true}},
+		{[]string{"events", "-r", "--", "--system"}, Request{Command: "events", Name: "--system", Reverse: true}},
 		{[]string{"log", name}, Request{Command: "log", Name: name}},
-		{[]string{"log", "-n", "0", "-j"}, Request{Command: "log", JSON: true}},
-		{[]string{"log", name, "--limit=3"}, Request{Command: "log", Name: name, Limit: 3}},
-		{[]string{"log", "-n", "7", name, "--json"}, Request{Command: "log", Name: name, JSON: true, Limit: 7}},
-		{[]string{"log", "-j", "--", "--limit"}, Request{Command: "log", Name: "--limit", JSON: true}},
-		{[]string{"log", "-s", "-r", "-n", "5", "-j"}, Request{Command: "log", System: true, Reverse: true, Limit: 5, JSON: true}},
-		{[]string{"log", "--system", "--limit=2"}, Request{Command: "log", System: true, Limit: 2}},
-		{[]string{"log", name, "--reverse"}, Request{Command: "log", Name: name, Reverse: true}},
-		{[]string{"log", "-r", "--", "--system"}, Request{Command: "log", Name: "--system", Reverse: true}},
+		{[]string{"log", "-o", name, "--gui"}, Request{Command: "log", Name: name, Stream: "stdout", GUI: true}},
+		{[]string{"log", name, "-g", "--stderr"}, Request{Command: "log", Name: name, Stream: "stderr", GUI: true}},
+		{[]string{"log", "--stdout", "--", "--stderr"}, Request{Command: "log", Name: "--stderr", Stream: "stdout"}},
+		{[]string{"log", "-g", "-e", "--", "-worker"}, Request{Command: "log", Name: "-worker", Stream: "stderr", GUI: true}},
 		{[]string{"repair"}, Request{Command: "repair"}},
 		{[]string{"repair", "-d"}, Request{Command: "repair", DryRun: true}},
 		{[]string{"repair", name}, Request{Command: "repair", Name: name}},
@@ -78,7 +83,7 @@ func TestParseCommands(t *testing.T) {
 
 func TestJSONOptionPlacement(t *testing.T) {
 	const name = "测试 服务"
-	for _, command := range []string{"info", "status", "check", "log"} {
+	for _, command := range []string{"info", "status", "check", "events"} {
 		for _, flag := range []string{"-j", "--json"} {
 			for _, args := range [][]string{{command, flag, name}, {command, name, flag}} {
 				got, err := Parse(args)
@@ -133,7 +138,7 @@ func TestSetArguments(t *testing.T) {
 
 func TestHelpForAllCommands(t *testing.T) {
 	root := HelpFor("")
-	for _, name := range []string{"add", "list", "info", "status", "log", "start", "stop", "restart", "get", "set", "reset", "export", "import", "remove", "check", "repair", "version", "help", "run"} {
+	for _, name := range []string{"add", "list", "info", "status", "events", "log", "start", "stop", "restart", "get", "set", "reset", "export", "import", "remove", "check", "repair", "version", "help", "run"} {
 		t.Run(name, func(t *testing.T) {
 			for _, args := range [][]string{{name, "-h"}, {name, "--help"}, {"help", name}} {
 				r, err := Parse(args)
@@ -153,12 +158,20 @@ func TestHelpForAllCommands(t *testing.T) {
 	if !strings.Contains(root, "  help [<subcmd>]") || strings.Contains(root, "  run <name>") || !strings.Contains(HelpFor("list"), "-j, --json") {
 		t.Fatal("unexpected public command list or list options")
 	}
-	if !strings.Contains(root, "  log [<name>]") {
-		t.Fatal("missing log usage")
+	if !strings.Contains(root, "  events [<name>]") {
+		t.Fatal("missing events usage")
 	}
 	for _, option := range []string{"-n, --limit", "-j, --json", "-r, --reverse", "-s, --system"} {
-		if !strings.Contains(HelpFor("log"), option) {
-			t.Errorf("missing log option %q", option)
+		if !strings.Contains(HelpFor("events"), option) || strings.Contains(HelpFor("log"), option) {
+			t.Errorf("expected %q only in events help", option)
+		}
+	}
+	if !strings.Contains(root, "  log <name>") {
+		t.Fatal("missing log usage")
+	}
+	for _, option := range []string{"-o, --stdout", "-e, --stderr", "-g, --gui"} {
+		if !strings.Contains(HelpFor("log"), option) || strings.Contains(HelpFor("events"), option) {
+			t.Errorf("expected %q only in log help", option)
 		}
 	}
 	for _, name := range []string{"info", "status", "check"} {
@@ -169,7 +182,7 @@ func TestHelpForAllCommands(t *testing.T) {
 			t.Errorf("missing %s usage or incorrect JSON help", name)
 		}
 	}
-	for _, name := range []string{"list", "log"} {
+	for _, name := range []string{"list", "events"} {
 		if !strings.Contains(HelpFor(name), "JSON 数组") {
 			t.Errorf("incorrect %s JSON help", name)
 		}
@@ -194,10 +207,10 @@ func TestOptionAliases(t *testing.T) {
 			}
 			seen[opt.long], seen[opt.short] = true, true
 			var tail []string
-			if (c.name == "info" || c.name == "status" || c.name == "check" || c.name == "repair") && opt != helpOption {
+			if (c.name == "info" || c.name == "status" || c.name == "check" || c.name == "repair" || c.name == "log") && opt != helpOption {
 				tail = []string{"demo"}
 			}
-			if c.name == "log" && opt.long == "--limit" {
+			if c.name == "events" && opt.long == "--limit" {
 				tail = []string{"3"}
 			}
 			if c.name == "export" && opt != helpOption {
@@ -248,7 +261,7 @@ func TestOptionAliases(t *testing.T) {
 
 func TestOptionLikeOperands(t *testing.T) {
 	for _, name := range []string{"-h", "--help", "-j", "--json", "--", "-worker"} {
-		for _, command := range []string{"run", "status", "info", "remove", "get"} {
+		for _, command := range []string{"run", "status", "info", "remove", "get", "events", "log"} {
 			r, err := Parse([]string{command, "--", name})
 			if err != nil || r.Help || r.Name != name {
 				t.Fatalf("%s -- %s: %+v, %v", command, name, r, err)
@@ -267,12 +280,17 @@ func TestParseInvalid(t *testing.T) {
 		{"-v", "x"}, {"--version", "x"}, {"version", "x"}, {"version", "-j"},
 		{"check"}, {"check", "-j"}, {"check", ""}, {"check", "x", "y"}, {"check", "../x"},
 		{"check", "x", "--dry-run"}, {"check", "x", "-j=false"},
-		{"logs"}, {"log", ""}, {"log", "../x"}, {"log", "x", "y"}, {"log", "--name", "x"},
-		{"log", "-n"}, {"log", "--limit="}, {"log", "-n", "-1"}, {"log", "--limit=-0"},
-		{"log", "-n", "1.2"}, {"log", "-n", "9223372036854775808"}, {"log", "-n", "0", "--limit=2"},
-		{"log", "x", "-j=true"}, {"log", "-n", "--json"},
-		{"log", "x", "-s"}, {"log", "--system", "x"}, {"log", "-s", "--", "--reverse"},
-		{"log", "-r", "--reverse"}, {"log", "--system", "-s"}, {"log", "--system=true"}, {"log", "-r=1"},
+		{"logs"}, {"events", ""}, {"events", "../x"}, {"events", "x", "y"}, {"events", "--name", "x"},
+		{"events", "-n"}, {"events", "--limit="}, {"events", "-n", "-1"}, {"events", "--limit=-0"},
+		{"events", "-n", "1.2"}, {"events", "-n", "9223372036854775808"}, {"events", "-n", "0", "--limit=2"},
+		{"events", "x", "-j=true"}, {"events", "-n", "--json"},
+		{"events", "x", "-s"}, {"events", "--system", "x"}, {"events", "-s", "--", "--reverse"},
+		{"events", "-r", "--reverse"}, {"events", "--system", "-s"}, {"events", "--system=true"}, {"events", "-r=1"},
+		{"events", "x", "-o"}, {"events", "-e"}, {"events", "--gui"},
+		{"log"}, {"log", ""}, {"log", "-g"}, {"log", "../x"}, {"log", "x", "y"},
+		{"log", "x", "--stdout", "-e"}, {"log", "--stderr", "x", "-o"}, {"log", "-o", "x", "--stdout"},
+		{"log", "x", "-g", "--gui"}, {"log", "--stderr=true", "x"}, {"log", "-g=false", "x"},
+		{"log", "x", "-j"}, {"log", "--system"}, {"log", "x", "--reverse"}, {"log", "x", "-n", "2"},
 		{"repair", ""}, {"repair", "x", "y"}, {"repair", "-b"}, {"repair", "--rebind", "-d"},
 		{"repair", "x", "-d", "--dry-run"}, {"repair", "-b", "x", "--rebind"}, {"repair", "../x"},
 		{"repair", "x", "--rebind=true"}, {"repair", "-j"},
@@ -334,7 +352,7 @@ func TestListJSONPropagatesWriteError(t *testing.T) {
 	}
 }
 
-func TestPrintLog(t *testing.T) {
+func TestPrintEvents(t *testing.T) {
 	now := time.Date(2026, 12, 27, 14, 5, 6, 0, time.Local)
 	entries := []eventlog.Entry{
 		{Time: now, ID: 202, Level: "warning", Scope: "task", Name: "程序", Message: "计划重启"},
@@ -353,15 +371,15 @@ func TestPrintLog(t *testing.T) {
 			slices.Reverse(want)
 		}
 		var out bytes.Buffer
-		if err := printLog(&out, slices.Clone(entries), Request{Reverse: reverse}); err != nil {
+		if err := printEvents(&out, slices.Clone(entries), Request{Reverse: reverse}); err != nil {
 			t.Fatal(err)
 		}
 		rows := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 		if !strings.Contains(rows[0], "来源") || !slices.Equal(rows[1:], want) {
-			t.Fatalf("unexpected log output: %q", out.String())
+			t.Fatalf("unexpected events output: %q", out.String())
 		}
 		out.Reset()
-		if err := printLog(&out, slices.Clone(entries), Request{Reverse: reverse, JSON: true}); err != nil {
+		if err := printEvents(&out, slices.Clone(entries), Request{Reverse: reverse, JSON: true}); err != nil {
 			t.Fatal(err)
 		}
 		var got []map[string]any
@@ -370,24 +388,24 @@ func TestPrintLog(t *testing.T) {
 			got[newest]["id"] != float64(202) || got[newest]["level"] != "warning" ||
 			got[newest]["scope"] != "task" || got[1]["scope"] != "system" || got[1]["name"] != "" ||
 			got[oldest]["message"] != entries[2].Message {
-			t.Fatalf("unexpected log JSON: %q, %v", out.String(), err)
+			t.Fatalf("unexpected events JSON: %q, %v", out.String(), err)
 		}
 	}
 }
 
-func TestPrintLogEmptyAndWriteFailure(t *testing.T) {
+func TestPrintEventsEmptyAndWriteFailure(t *testing.T) {
 	r, w := io.Pipe()
 	r.Close()
 	defer w.Close()
 	for _, asJSON := range []bool{false, true} {
 		var out bytes.Buffer
-		if err := printLog(&out, nil, Request{JSON: asJSON}); err != nil {
+		if err := printEvents(&out, nil, Request{JSON: asJSON}); err != nil {
 			t.Fatal(err)
 		}
 		if (asJSON && out.String() != "[]\n") || (!asJSON && !strings.Contains(out.String(), "未找到")) {
-			t.Fatalf("empty log JSON=%t: %q", asJSON, out.String())
+			t.Fatalf("empty events JSON=%t: %q", asJSON, out.String())
 		}
-		if err := printLog(w, nil, Request{JSON: asJSON}); !errors.Is(err, io.ErrClosedPipe) {
+		if err := printEvents(w, nil, Request{JSON: asJSON}); !errors.Is(err, io.ErrClosedPipe) {
 			t.Fatalf("closed pipe JSON=%t: %v", asJSON, err)
 		}
 	}

@@ -34,7 +34,7 @@ func entry(args []string) int {
 	console.Attach()
 	if err != nil {
 		// An unknown verb is untrusted input too. Never echo it to the log.
-		if r.Command != "log" {
+		if r.Command != "events" {
 			_ = eventlog.Write(eventlog.CLIFailed, "命令行参数解析失败，退出码 2")
 		}
 		fmt.Fprintln(os.Stderr, "Backrun:", err)
@@ -48,8 +48,8 @@ func entry(args []string) int {
 		return 0
 	}
 	execute := func() error { return cli.Execute(r, os.Stdin, os.Stdout, os.Stderr) }
-	// Reading the log must not add records, even on a failed query.
-	if r.Command == "log" || r.Command == "version" {
+	// Reading event history must not add records, even on a failed query.
+	if r.Command == "events" || r.Command == "version" {
 		err = execute()
 	} else {
 		err = runProgram("CLI "+r.Command, eventlog.CLIFailed, execute, eventlog.Write)
