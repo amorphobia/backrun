@@ -17,22 +17,39 @@ func TestCheckAllToolbar(t *testing.T) {
 		var action string
 		m.dispatch = func(a string, _ scheduler.Task) { action = a }
 		tt := ui.NewTester(func(c *ui.Context) { applyTheme(c, modern); m.content(c) }, 704, 380)
-		var right, y float32
-		for i, label := range []string{"新建", "导入…", "检查全部…", "刷新"} {
-			box, ok := tt.Find(label)
-			if !ok || i > 0 && (box.Y != y || box.X <= right) || box.X+box.W > 12+225 {
-				t.Fatalf("button %q missing or outside the original toolbar: %+v", label, box)
+		buttonBounds := func(label string) ui.Rect {
+			t.Helper()
+			button, ok := tt.AccessByRole(ui.RoleButton, label)
+			if !ok {
+				t.Fatalf("toolbar button %q not found", label)
 			}
-			right, y = box.X+box.W, box.Y
+			box := button.Bounds
+			if box.W <= 0 || box.H <= 0 || box.X < 12 || box.X+box.W > 12+225 {
+				t.Fatalf("button %q outside the original toolbar: %+v", label, box)
+			}
+			return box
+		}
+		// Font fallback can change the height of labels and their buttons.
+		// Require a horizontal gap and substantial overlap on the vertical axis.
+		sameRow := func(left, right ui.Rect) bool {
+			overlap := min(left.Y+left.H, right.Y+right.H) - max(left.Y, right.Y)
+			return left.X+left.W < right.X && overlap >= 0.75*min(left.H, right.H)
+		}
+		var prev ui.Rect
+		for i, label := range []string{"新建", "导入…", "检查全部…", "刷新"} {
+			box := buttonBounds(label)
+			if i > 0 && !sameRow(prev, box) {
+				t.Fatalf("button %q wrapped or overlapped its neighbor: %+v, %+v", label, prev, box)
+			}
+			prev = box
 			if err := tt.Click(label); err != nil || action != []string{"add", "import", "check-all", "refresh"}[i] {
 				t.Fatalf("button %q dispatched %q: %v", label, action, err)
 			}
 		}
 		tt.SetPreferences(ui.Preferences{TextScale: 1.25})
-		check, ok := tt.Find("检查全部…")
-		refresh, found := tt.Find("刷新")
-		if !ok || !found || check.Y != refresh.Y || check.X+check.W >= refresh.X || refresh.X+refresh.W > 12+225 {
-			t.Fatalf("scaling split or clipped the check and refresh buttons: %+v, %+v", check, refresh)
+		check, refresh := buttonBounds("检查全部…"), buttonBounds("刷新")
+		if !sameRow(check, refresh) {
+			t.Fatalf("scaling split or overlapped the check and refresh buttons: %+v, %+v", check, refresh)
 		}
 		m.busy, action = "正在处理…", ""
 		tt.Frame()
