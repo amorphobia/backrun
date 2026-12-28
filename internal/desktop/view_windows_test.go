@@ -76,7 +76,7 @@ func TestTaskWindow(t *testing.T) {
 		if !tt.HasText("还没有任务") {
 			t.Fatal(tt.Texts())
 		}
-		click("新建任务")
+		click("新建")
 		if action != "add" {
 			t.Error(action)
 		}

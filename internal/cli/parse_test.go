@@ -150,6 +150,27 @@ func TestJSONOptionPlacement(t *testing.T) {
 	}
 }
 
+func TestCheckAllOptions(t *testing.T) {
+	for _, all := range []string{"-a", "--all"} {
+		r, err := Parse([]string{"check", all})
+		if err != nil || !reflect.DeepEqual(r, Request{Command: "check", All: true}) {
+			t.Errorf("check %s: %+v, %v", all, r, err)
+		}
+		for _, json := range []string{"-j", "--json"} {
+			for _, args := range [][]string{{"check", all, json}, {"check", json, all}} {
+				got, err := Parse(args)
+				if err != nil || !reflect.DeepEqual(got, Request{Command: "check", All: true, JSON: true}) {
+					t.Errorf("Parse(%q) = %+v, %v", args, got, err)
+				}
+			}
+		}
+		literal, err := Parse([]string{"check", "-j", "--", all})
+		if err != nil || !reflect.DeepEqual(literal, Request{Command: "check", Name: all, JSON: true}) {
+			t.Errorf("check -j -- %s: %+v, %v", all, literal, err)
+		}
+	}
+}
+
 func TestParseAdd(t *testing.T) {
 	const exe = `C:\测试 工具\app.exe`
 	for _, args := range [][]string{nil, {}, {""}, {"--help", "-h", "-j", "--json", "--", "", "  ", `x"y`, `a b\`, "&", "<", "中文"}} {
@@ -222,11 +243,17 @@ func TestHelpForAllCommands(t *testing.T) {
 	}
 	for _, name := range []string{"info", "status", "check"} {
 		usage := name + " <name> [-j | --json]"
+		if name == "check" {
+			usage = "check (<name> | -a | --all) [-j | --json]"
+		}
 		help := HelpFor(name)
 		if !strings.Contains(root, "  "+usage) || !strings.Contains(help, "backrun "+usage) ||
 			!strings.Contains(help, "-j, --json") || !strings.Contains(help, "JSON 对象") {
 			t.Errorf("missing %s usage or incorrect JSON help", name)
 		}
+	}
+	if !strings.Contains(HelpFor("check"), "-a, --all") || !strings.Contains(HelpFor("check"), "backrun check --all") {
+		t.Fatal("missing check --all help")
 	}
 	for _, name := range []string{"list", "events"} {
 		if !strings.Contains(HelpFor(name), "JSON 数组") {
@@ -253,7 +280,7 @@ func TestOptionAliases(t *testing.T) {
 			}
 			seen[opt.long], seen[opt.short] = true, true
 			var tail []string
-			if (c.name == "info" || c.name == "status" || c.name == "check" || c.name == "repair" || c.name == "log") && opt != helpOption {
+			if (c.name == "info" || c.name == "status" || c.name == "check" || c.name == "repair" || c.name == "log") && opt != helpOption && opt.long != "--all" {
 				tail = []string{"demo"}
 			}
 			if c.name == "events" && opt.long == "--limit" {
@@ -329,6 +356,8 @@ func TestParseInvalid(t *testing.T) {
 		{"-v", "x"}, {"--version", "x"}, {"version", "x"}, {"version", "-j"},
 		{"check"}, {"check", "-j"}, {"check", ""}, {"check", "x", "y"}, {"check", "../x"},
 		{"check", "x", "--dry-run"}, {"check", "x", "-j=false"},
+		{"check", "x", "-a"}, {"check", "--all", "x"}, {"check", "-j", "--all", "--", "-x"},
+		{"check", "-a", "--all"}, {"check", "--all=true"}, {"check", "-a", "-j", "--json"},
 		{"logs"}, {"events", ""}, {"events", "../x"}, {"events", "x", "y"}, {"events", "--name", "x"},
 		{"events", "-n"}, {"events", "--limit="}, {"events", "-n", "-1"}, {"events", "--limit=-0"},
 		{"events", "-n", "1.2"}, {"events", "-n", "9223372036854775808"}, {"events", "-n", "0", "--limit=2"},

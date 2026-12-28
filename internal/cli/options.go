@@ -53,6 +53,8 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 			r.Rebind = true
 		case jsonOption.long:
 			r.JSON = true
+		case "--all":
+			r.All = true
 		case "--system":
 			r.System = true
 		case "--reverse":
@@ -93,7 +95,16 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 		}
 		return nil
 	case "info", "status", "check", "repair", "events", "log":
+		if r.All {
+			if len(operands) != 0 {
+				return errors.New("--all 不能与任务名同时使用")
+			}
+			return nil
+		}
 		if len(operands) == 0 {
+			if r.Command == "check" {
+				return errors.New("check 需要指定任务名或 --all")
+			}
 			if r.Command != "repair" && r.Command != "events" {
 				return fmt.Errorf("%s 需要一个任务名", r.Command)
 			}

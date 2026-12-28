@@ -63,11 +63,13 @@ foreach ($invalid in 'help unknown', 'help add extra') {
 }
 foreach ($command in 'info', 'status', 'check') {
     $incomplete = Invoke-Reference "$command -j"
-    if ($incomplete.Code -ne 2 -or $incomplete.Out -or !$incomplete.Err.Contains("backrun $command <name> [-j | --json]")) {
+    $target = if ($command -eq 'check') { '(<name> | -a | --all)' } else { '<name>' }
+    if ($incomplete.Code -ne 2 -or $incomplete.Out -or !$incomplete.Err.Contains("backrun $command $target [-j | --json]")) {
         throw "Expected incomplete $command -j to print usage on stderr and exit 2 without JSON output."
     }
 }
 foreach ($invalid in 'export demo', 'import --dry-run', 'import demo.xml -n', 'repair --rebind', 'version extra',
+    'check --all demo', 'check demo -a', 'check -a --all',
     'copy demo', 'copy demo -a --autostart', 'rename demo', 'rename -a',
     'events -n -1', 'log', 'log -s', 'log -j', 'log -g', 'log --gui', 'log -o -e') {
     $result = Invoke-Reference $invalid

@@ -49,6 +49,7 @@ type manager struct {
 	showArgs, showEnv        bool
 	showHistory              bool
 	checks                   []core.CheckResult
+	checkRuntime             bool
 	events                   eventPanel
 	outputs                  outputActions
 	warnings                 []error
@@ -94,8 +95,14 @@ func (m *manager) setTasks(tasks []scheduler.Task, prefer string) {
 	}
 	m.selected = index
 	current := m.current()
+	if current.State != old.State {
+		m.checks = nil
+	}
 	if !current.SameDefinition(old) || prefer != "" {
 		m.checks, m.showArgs, m.showEnv = nil, false, false
+	} else if m.checkRuntime && m.checks != nil && current.Active() {
+		row := core.TaskCheck{Checks: m.checks}
+		m.checks = row.WithRuntime(m.instances[current.Name]).Checks
 	}
 	if current.Name != old.Name || prefer != "" {
 		m.reveal = true
@@ -104,20 +111,27 @@ func (m *manager) setTasks(tasks []scheduler.Task, prefer string) {
 }
 
 // Every COM session is opened, used and closed on one worker goroutine.
+func loadTasks() ([]scheduler.Task, []error, error) {
+	s, err := core.Open("list", "")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer s.Close()
+	return s.List()
+}
+
 func (m *manager) refresh(prefer string) {
+	m.refreshThen(prefer, nil)
+}
+
+func (m *manager) refreshThen(prefer string, onSuccess func()) {
 	// A save or control operation may finish during an earlier enumeration.
 	// Only the latest request can publish its snapshot and selection.
 	m.refreshID++
 	id := m.refreshID
 	m.refreshing = true
 	go func() {
-		var tasks []scheduler.Task
-		var warnings []error
-		s, err := core.Open("list", "")
-		if err == nil {
-			tasks, warnings, err = s.List()
-			s.Close()
-		}
+		tasks, warnings, err := loadTasks()
 		// Publish the live details with the same list snapshot. A selection
 		// change then needs no I/O and cannot show the previous task's PID.
 		instances := make(map[string]*instance.Details)
@@ -142,6 +156,9 @@ func (m *manager) refresh(prefer string) {
 			if err == nil {
 				m.warnings = warnings
 				m.setTasks(tasks, prefer)
+				if onSuccess != nil {
+					onSuccess()
+				}
 			}
 		})
 	}()
@@ -178,6 +195,8 @@ func (m *manager) perform(action string, t scheduler.Task) {
 		m.importXML()
 	case "export":
 		m.exportXML(t)
+	case "check-all":
+		m.openChecks()
 	case "check":
 		m.busy = "正在检查运行条件…"
 		go func() {
@@ -191,8 +210,8 @@ func (m *manager) perform(action string, t scheduler.Task) {
 					showError(m.window, "检查运行条件", err)
 					return
 				}
-				if m.current().SameDefinition(t) {
-					m.checks = report
+				if current := m.current(); current.SameDefinition(t) && current.State == t.State {
+					m.checks, m.checkRuntime = report, false
 				}
 			})
 		}()

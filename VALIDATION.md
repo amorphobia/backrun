@@ -2,6 +2,14 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-28 0.16 全部任务检查
+
+- 基于 `607cf2d` 执行 `go generate .` 并构建。CLI 和 Windows 文件版本均为 `0.16.0`。文件大小为 12,836,864 字节，SHA-256 为 `c4ff76f1d00f76ae02ce84281091d53e29b33d74f55f86207cd89a3db12abe38`。更新程序文件后，原有的 4 个 Backrun 实例均继续运行。
+- 全量 Go 测试、`go vet ./...`、`go vet ./assets/generate.go` 及 cli、config、core、instance、desktop 的竞态检测通过。覆盖混合级别、空列表、跳过项、配置差异、版本差异、无法读取实例和重新启动后的提示更新。
+- [T02](scripts/Test-Terminal.ps1) 核对三个终端和 22 个子命令的帮助，新增 `check --all` 与任务名互斥、重复选项及缺参错误。Windows PowerShell 5.1 重定向错误时仍保留 Shell 格式。
+- Windows 11 普通账户下的 [T03、T18、T21、T23、T27](integration/Test-Windows.ps1) 通过。T27 验证一个任务的两处路径错误只计一次、运行中修改环境变量后只提示配置项名称、单任务 JSON 不变。核对检查前后的任务 XML、运行实例、文件及程序事件，未发现写入或重启。
+- MyGo 离线验证两套风格的检查结果、筛选、刷新、键盘操作和详情跳转。左栏保留 225–320 DIP 宽度范围，最窄窗口默认字号四个按钮单行，125% 字号分两组换行。未在 Windows Server 上实测。
+
 ## 2026-12-28 0.15 任务复制与重命名
 
 - 基于 `85179e9` 执行 `go generate .` 并构建。CLI 和 Windows 文件版本均为 `0.15.0`，文件大小为 12,777,984 字节，SHA-256 为 `4cdc51b076a40a6960a0c55e349d3ac4722067bb8cac7ba1bdb63a4722222fcc`。从最终源码重新构建得到相同哈希，更新程序文件后原有 6 个 Backrun 实例均继续运行。

@@ -21,6 +21,42 @@ type CheckResult struct {
 	Message string `json:"message"`
 }
 
+var checkLabels = map[string]string{
+	"definition": "任务定义", "supervisor": "监管程序", "executable": "目标程序",
+	"working-directory": "工作目录", "stdin": "标准输入", "stdout": "标准输出", "stderr": "标准错误",
+	"runtime": "运行实例", "config": "配置状态", "version": "监管版本",
+}
+
+func (r CheckResult) Label() string { return checkLabels[r.Key] }
+
+func (r CheckResult) LevelText() string { return checkLevelText(r.Level) }
+
+func checkLevelText(level string) string {
+	switch level {
+	case "ok":
+		return "正常"
+	case "notice":
+		return "提示"
+	case "warning":
+		return "警告"
+	case "error":
+		return "错误"
+	}
+	return "未知"
+}
+
+func CountCheckIssues(checks []CheckResult) (errors, warnings int) {
+	for _, item := range checks {
+		switch item.Level {
+		case "error":
+			errors++
+		case "warning":
+			warnings++
+		}
+	}
+	return
+}
+
 // Check examines the saved definition or an import preview. Previewing XML
 // should not initiate connections to shares named by the document.
 func Check(t scheduler.Task, preview bool) ([]CheckResult, error) {

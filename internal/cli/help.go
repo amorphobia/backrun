@@ -260,12 +260,17 @@ reset <name> env 撤销此任务的全部环境变量规则。
 		example: "remove 本地服务",
 	},
 	{
-		name: "check", usage: namedJSONUsage, summary: "检查任务的运行条件",
+		name: "check", usage: "(<name> | -a | --all) [-j | --json]", summary: "检查单个或全部任务的运行条件",
 		detail: `检查已保存的定义、监管程序、目标程序、工作目录和标准流。不会启动任务或创建文件。
 尚未创建的输出文件只检查父目录。检测到其他监管程序副本时给出警告。
-只有警告时返回 0。发现错误时返回 1，检查报告仍写入标准输出。` + jsonPlacement,
-		options: []option{jsonOption.withDescription("输出含逐项检查结果及错误、警告数的 JSON 对象")},
-		example: "check 本地服务\n  backrun check 本地服务 -j",
+--all 还会提示待重启的配置项名称和监管器版本差异。每个任务按最高级别计入汇总。
+只有警告或提示时返回 0。发现错误时返回 1，检查报告仍写入标准输出。
+-j 或 --json 可放在任务名或 --all 前后。任务名以 - 开头时，请按“选项 -- 任务名”的顺序填写。`,
+		options: []option{
+			{"-a", "--all", "", "检查全部可管理任务，不能与任务名同时使用"},
+			jsonOption.withDescription("以 JSON 对象输出检查结果及统计"),
+		},
+		example: "check 本地服务\n  backrun check 本地服务 -j\n  backrun check --all\n  backrun check -j -a",
 	},
 	{
 		name: "repair", usage: "[<name>] [options]", summary: "修复监管程序路径或重新绑定单个任务",

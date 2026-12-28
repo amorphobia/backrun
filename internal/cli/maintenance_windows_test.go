@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/core"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/version"
 )
@@ -83,6 +84,65 @@ func TestCheckOutput(t *testing.T) {
 	defer writer.Close()
 	for _, asJSON := range []bool{false, true} {
 		if err := check(writer, task, asJSON); !errors.Is(err, io.ErrClosedPipe) {
+			t.Fatalf("lost write failure: %v", err)
+		}
+	}
+}
+
+func TestCheckAllOutput(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ok := scheduler.Task{Name: "同步", Command: exe, State: "Ready", Config: config.Config{Executable: exe}}
+	disabled := ok
+	disabled.Name, disabled.State = "backup", "Disabled"
+	report := core.CheckAll([]scheduler.Task{ok, disabled}, 1)
+	report.Tasks = append(report.Tasks, core.TaskCheck{
+		Name: "dev 实例", Level: "notice", State: "Running",
+		Checks: []core.CheckResult{{Key: "config", Level: "notice", Message: "待重启（环境变量）"}},
+	})
+	report.Notices++
+	var out bytes.Buffer
+	if err := printCheckAll(&out, report, false); err != nil {
+		t.Fatal(err)
+	}
+	want := "任务名称  检查结果  说明\n同步      正常\nbackup    警告      计划任务已禁用\ndev 实例  提示      待重启（环境变量）\n"
+	if out.String() != want+report.Summary()+"\n" {
+		t.Fatalf("unexpected task table:\n%s", out.String())
+	}
+	invalid := ok
+	invalid.Name = strings.Repeat("长", 40)
+	invalid.Config.Executable = filepath.Join(t.TempDir(), "absent.exe")
+	invalid.Config.Arguments = []string{"sensitive-arg"}
+	invalid.Config.Environment = []config.EnvVar{{Name: "MODE", Value: "sensitive-value"}}
+	report = core.CheckAll([]scheduler.Task{invalid, ok}, 1)
+	for _, asJSON := range []bool{false, true} {
+		out.Reset()
+		err := printCheckAll(&out, report, asJSON)
+		if err == nil || strings.Contains(out.String()+err.Error(), "sensitive") {
+			t.Fatalf("expected failure without private data: %q, %v", out.String(), err)
+		}
+		if asJSON {
+			var got core.AllReport
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Errors != 1 || got.Skipped != 1 ||
+				len(got.Tasks) != 2 || got.Tasks[0].Name != invalid.Name || len(got.Tasks[0].Checks) != 7 || got.Tasks[1].Level != "ok" {
+				t.Fatalf("incomplete JSON report: %q, %v", out.String(), err)
+			}
+		} else if !strings.Contains(out.String(), invalid.Name+"  错误") || !strings.Contains(out.String(), "正常") ||
+			strings.Contains(out.String(), strings.Repeat(" ", 33)) || !strings.Contains(out.String(), report.Summary()) {
+			t.Fatalf("unexpected long-name table: %q", out.String())
+		}
+	}
+	out.Reset()
+	if err := printCheckAll(&out, core.CheckAll(nil, 0), true); err != nil || !strings.Contains(out.String(), `"tasks":[]`) {
+		t.Fatalf("expected empty task array: %q, %v", out.String(), err)
+	}
+	reader, writer := io.Pipe()
+	reader.Close()
+	defer writer.Close()
+	for _, asJSON := range []bool{false, true} {
+		if err := printCheckAll(writer, report, asJSON); !errors.Is(err, io.ErrClosedPipe) {
 			t.Fatalf("lost write failure: %v", err)
 		}
 	}

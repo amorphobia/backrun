@@ -48,8 +48,9 @@ func entry(args []string) int {
 		return 0
 	}
 	execute := func() error { return cli.Execute(r, os.Stdin, os.Stdout, os.Stderr) }
-	// Reading event history must not add records, even on a failed query.
-	if r.Command == "events" || r.Command == "version" {
+	// An inventory check may be polled. A failed task check is a finding,
+	// not a new program failure to append on each pass.
+	if r.Command == "events" || r.Command == "version" || (r.Command == "check" && r.All) {
 		err = execute()
 	} else {
 		err = runProgram("CLI "+r.Command, eventlog.CLIFailed, execute, eventlog.Write)

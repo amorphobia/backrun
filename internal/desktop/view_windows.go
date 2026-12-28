@@ -57,18 +57,31 @@ func (m *manager) content(c *ui.Context) {
 func (m *manager) sidebar(c *ui.Context) {
 	t := c.Theme()
 	width, _ := c.Size()
-	ui.Column(c).Width(min(320, max(225, width*0.265))).Shrink(0).Gap(9).Children(func() {
-		ui.Row(c).Gap(6).Shrink(0).Children(func() {
-			if ui.PrimaryButton(c, "新建任务").Height(30).Tooltip("Ctrl+N").Disabled(m.busy != "" || m.loadErr != nil).Clicked() {
-				m.dispatch("add", scheduler.Task{})
+	width = min(320, max(225, width*0.265))
+	ui.Column(c).Width(width).Shrink(0).Gap(9).Children(func() {
+		// Keep both pairs on one line at 225 DIP. With larger system text,
+		// wrap the second pair together instead of widening the list.
+		pad := min(9, 5+(width-225)/8)
+		button := func(label, action, tip string) {
+			newButton := ui.Button
+			if action == "add" {
+				newButton = ui.PrimaryButton
 			}
-			if ui.Button(c, "导入…").Height(30).Tooltip("从 Backrun XML 新建任务").Disabled(m.busy != "" || m.loadErr != nil).Clicked() {
-				m.dispatch("import", scheduler.Task{})
+			disabled := m.busy != "" || (m.loadErr != nil && (action == "add" || action == "import"))
+			if newButton(c, label).MinHeight(30).PaddingX(pad).Tooltip(tip).Disabled(disabled).Clicked() {
+				m.dispatch(action, scheduler.Task{})
 			}
+		}
+		ui.Row(c).Gap(4).Wrap().Shrink(0).Children(func() {
+			ui.Row(c).Gap(4).Shrink(0).Children(func() {
+				button("新建", "add", "新建任务 (Ctrl+N)")
+				button("导入…", "import", "从 Backrun XML 新建任务")
+			})
 			ui.Spacer(c)
-			if ui.Button(c, "刷新").Height(30).Tooltip("F5").Disabled(m.busy != "").Clicked() {
-				m.dispatch("refresh", scheduler.Task{})
-			}
+			ui.Row(c).Gap(4).Shrink(0).Children(func() {
+				button("检查全部…", "check-all", "检查所有任务的运行条件和配置状态")
+				button("刷新", "refresh", "F5")
+			})
 		})
 		rail := ui.Column(c).Grow(1).FillWidth()
 		if t.Radius == 0 {
@@ -177,7 +190,7 @@ func (m *manager) empty(c *ui.Context) {
 		return
 	}
 	m.events.current, m.events.scope = nil, eventsCurrent
-	title, detail := "还没有任务", "点击左侧的“新建任务”或从 XML 导入。"
+	title, detail := "还没有任务", "点击左侧的“新建”或从 XML 导入。"
 	switch {
 	case m.loadErr != nil:
 		title, detail = "无法读取任务", m.loadErr.Error()+"。请检查任务计划程序后刷新。"
@@ -436,16 +449,8 @@ func (m *manager) checkPage(c *ui.Context, t scheduler.Task) {
 	})
 	for _, r := range m.checks {
 		ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Start).Padding(7, 0).Children(func() {
-			key := map[string]string{"definition": "任务定义", "supervisor": "监管程序", "executable": "目标程序", "working-directory": "工作目录", "stdin": "标准输入", "stdout": "标准输出", "stderr": "标准错误"}[r.Key]
-			ui.Text(c, key).Width(72).TextColor(theme.TextMuted)
-			label, color := "正常", theme.Success
-			switch r.Level {
-			case "error":
-				label, color = "错误", theme.Danger
-			case "warning":
-				label, color = "警告", theme.Warning
-			}
-			ui.Text(c, label).TextColor(color).Width(40)
+			ui.Text(c, r.Label()).Width(72).TextColor(theme.TextMuted)
+			ui.Text(c, r.LevelText()).TextColor(checkColor(c, r.Level)).Width(40)
 			ui.Column(c).Grow(1).Basis(0).Children(func() {
 				ui.Text(c, r.Message).Selectable()
 				if r.Path != "" && r.Path != "NUL" {

@@ -132,6 +132,20 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if r.Command == "list" || r.Command == "check" && r.All {
+		tasks, warnings, err := s.List()
+		s.Close()
+		if err != nil {
+			return err
+		}
+		for _, w := range warnings {
+			fmt.Fprintln(diag, "跳过:", w)
+		}
+		if r.Command == "check" {
+			return printCheckAll(out, core.CheckAll(tasks, len(warnings)), r.JSON)
+		}
+		return list(out, tasks, r.JSON)
+	}
 	if r.Command == "log" {
 		t, err := s.Get(r.Name)
 		// A terminal editor can block until the user exits. Release COM first.
@@ -250,15 +264,6 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "已删除任务 %s，用户文件已保留\n", r.Name)
-	case "list":
-		tasks, warnings, err := s.List()
-		if err != nil {
-			return err
-		}
-		for _, w := range warnings {
-			fmt.Fprintln(diag, "跳过:", w)
-		}
-		return list(out, tasks, r.JSON)
 	default:
 		return errors.New("未知操作")
 	}

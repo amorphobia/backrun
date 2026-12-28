@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"strings"
+	"unicode"
 
 	"github.com/amorphobia/backrun/internal/core"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/version"
+	"golang.org/x/text/width"
 )
 
 func printVersion(out io.Writer) error {
@@ -35,24 +38,11 @@ func inspectTask(t scheduler.Task, preview bool) (checkReport, error) {
 	if err != nil {
 		return checkReport{}, err
 	}
-	report := checkReport{Name: t.Name, Checks: results}
-	for _, item := range results {
-		switch item.Level {
-		case "error":
-			report.Errors++
-		case "warning":
-			report.Warnings++
-		}
-	}
-	return report, nil
+	errors, warnings := core.CountCheckIssues(results)
+	return checkReport{Name: t.Name, Checks: results, Errors: errors, Warnings: warnings}, nil
 }
 
 func (r checkReport) writeText(out io.Writer, issuesOnly bool) error {
-	labels := map[string]string{
-		"definition": "任务定义", "supervisor": "监管程序", "executable": "目标程序",
-		"working-directory": "工作目录", "stdin": "标准输入", "stdout": "标准输出", "stderr": "标准错误",
-	}
-	levels := map[string]string{"ok": "正常", "warning": "警告", "error": "错误"}
 	for _, item := range r.Checks {
 		if issuesOnly && item.Level == "ok" {
 			continue
@@ -61,7 +51,7 @@ func (r checkReport) writeText(out io.Writer, issuesOnly bool) error {
 		if item.Path != "" {
 			detail = singleLine(item.Path) + "  " + detail
 		}
-		if _, err := fmt.Fprintf(out, "[%s]  %s    %s\n", levels[item.Level], labels[item.Key], detail); err != nil {
+		if _, err := fmt.Fprintf(out, "[%s]  %s    %s\n", item.LevelText(), item.Label(), detail); err != nil {
 			return err
 		}
 	}
@@ -84,6 +74,60 @@ func check(out io.Writer, t scheduler.Task, asJSON bool) error {
 	}
 	if report.Errors != 0 {
 		return fmt.Errorf("任务 %q 的运行条件检查未通过", report.Name)
+	}
+	return nil
+}
+
+// Terminal tables need display cells, rather than bytes or Unicode code points.
+func displayCells(s string) int {
+	cells := 0
+	for _, r := range s {
+		if unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf) {
+			continue
+		}
+		switch width.LookupRune(r).Kind() {
+		case width.EastAsianWide, width.EastAsianFullwidth:
+			cells += 2
+		default:
+			cells++
+		}
+	}
+	return cells
+}
+
+func printCheckAll(out io.Writer, report core.AllReport, asJSON bool) error {
+	if asJSON {
+		if err := json.NewEncoder(out).Encode(report); err != nil {
+			return err
+		}
+	} else {
+		// A single very long name should not push every other row off screen.
+		nameWidth := displayCells("任务名称")
+		for _, task := range report.Tasks {
+			nameWidth = max(nameWidth, min(32, displayCells(task.Name)))
+		}
+		row := func(name, level, summary string) error {
+			gap := strings.Repeat(" ", max(0, nameWidth-displayCells(name))+2)
+			if summary != "" {
+				level += strings.Repeat(" ", max(0, displayCells("检查结果")-displayCells(level))+2) + summary
+			}
+			_, err := fmt.Fprintln(out, name+gap+level)
+			return err
+		}
+		if err := row("任务名称", "检查结果", "说明"); err != nil {
+			return err
+		}
+		for _, task := range report.Tasks {
+			if err := row(task.Name, task.LevelText(), task.Summary()); err != nil {
+				return err
+			}
+		}
+		if _, err := fmt.Fprintln(out, report.Summary()); err != nil {
+			return err
+		}
+	}
+	if report.Errors != 0 {
+		return fmt.Errorf("%d 个任务的运行条件检查未通过", report.Errors)
 	}
 	return nil
 }

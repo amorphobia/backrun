@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -57,7 +57,7 @@ function Invoke-CLI([string[]] $Argv, [switch] $Fail, [string] $Program = $runne
         }
         if ($Details) {
             return [pscustomobject]@{
-                Code = $proc.ExitCode; Diagnostic = $err; PID = $proc.Id
+                Code = $proc.ExitCode; Diagnostic = $err; Output = $text; PID = $proc.Id
                 ExitMillis = ([DateTimeOffset] $proc.ExitTime).ToUnixTimeMilliseconds()
             }
         }
@@ -1276,6 +1276,70 @@ function Test-T26([string] $Name) {
     Assert-Result ($off.State -eq 1 -and !$off.Enabled) 'Rename re-enabled a disabled task'
     Remove-Demo $disabled
     Remove-Demo $clone
+}
+
+function Test-T27([string] $Name) {
+    $broken = "$Name 故障"
+    $active = "$Name 运行"
+    $log = Join-Path $scratch 'T27.log'
+    New-Demo $Name
+    $null = Invoke-CLI @('set', $Name, 'stdout', $log)
+    # Two failed paths on the same task must count as just one failed task.
+    $pending.Add($broken)
+    $null = Invoke-CLI @('add', $broken, 'absent-27.exe', '-i', 'absent-27.in')
+    New-Demo $active -Hold '3m' -Extra @('private-arg-27')
+    $null = Invoke-CLI @('start', $active)
+    $child = Wait-Observation $active 1 child
+    $live = Wait-RuntimePhase $active 'handoff'
+    $null = Invoke-CLI @('set', $active, 'env', 'BACKRUN_T27_PRIVATE=private-value-27')
+    $before = @{}
+    foreach ($task in $Name, $broken, $active) { $before[$task] = (Confirm-TestTask $task).Xml }
+
+    $since = (Get-Date).AddSeconds(-1)
+    $queryPids = @()
+    $single = Invoke-CLI @('check', $active, '-j') | ConvertFrom-Json
+    Assert-Result ((($single.PSObject.Properties.Name | Sort-Object) -join ',') -ceq 'checks,errors,name,warnings' -and
+        $single.checks.Count -eq 7 -and $single.errors -eq 0 -and $single.warnings -eq 0) 'Single-task check contract changed'
+    # Inspect each snapshot independently. Other tasks need not be healthy or stable.
+    foreach ($options in @('-j', '--all'), @('-a', '--json'), @('--all')) {
+        $result = Invoke-CLI (@('check') + $options) -CheckError -Details
+        $queryPids += $result.PID
+        Assert-Result (($result.Output + $result.Diagnostic) -notmatch 'private-arg-27|private-value-27|BACKRUN_T27_PRIVATE') 'All-task check exposed private data'
+        if ($options.Count -eq 1) {
+            Assert-Result ($result.Output -cmatch ([regex]::Escape($Name) + '\s+正常') -and
+                $result.Output -cmatch ([regex]::Escape($broken) + '\s+错误') -and
+                $result.Output -cmatch ([regex]::Escape($active) + '\s+提示') -and $result.Output.Contains('待重启') -and
+                $result.Output.Contains('环境变量')) 'All-task text report omitted tasks or pending settings'
+            continue
+        }
+        try { $report = ConvertFrom-Json -InputObject $result.Output -NoEnumerate }
+        catch { throw 'Invalid all-task report JSON' }
+        Assert-Result ($report.tasks -is [array] -and $report.skipped -ge 0 -and
+            $report.errors -eq @($report.tasks | Where-Object level -ceq 'error').Count -and
+            $report.warnings -eq @($report.tasks | Where-Object level -ceq 'warning').Count -and
+            $report.notices -eq @($report.tasks | Where-Object level -ceq 'notice').Count) 'Incorrect task totals'
+        $ok = @($report.tasks | Where-Object name -ceq $Name)
+        $bad = @($report.tasks | Where-Object name -ceq $broken)
+        $running = @($report.tasks | Where-Object name -ceq $active)
+        Assert-Result ($ok.Count -eq 1 -and $ok[0].level -ceq 'ok' -and $ok[0].state -ceq 'Ready' -and
+            $null -eq $ok[0].runtime -and $ok[0].checks.Count -eq 7) 'Unexpected report for healthy task'
+        Assert-Result ($bad.Count -eq 1 -and $bad[0].level -ceq 'error' -and $bad[0].errors -eq 2 -and
+            (($bad[0].checks | Where-Object level -ceq 'error' | Select-Object -ExpandProperty key | Sort-Object) -join ',') -ceq 'executable,stdin') 'Missing path errors'
+        Assert-Result ($running.Count -eq 1 -and $running[0].state -ceq 'Running' -and $running[0].level -ceq 'notice' -and
+            $running[0].runtime.configState -ceq 'pending' -and ($running[0].runtime.changedKeys -join ',') -ceq 'env' -and
+            $running[0].runtime.versionState -ceq $live.versionState -and
+            @($running[0].checks | Where-Object { $_.key -ceq 'config' -and $_.level -ceq 'notice' }).Count -eq 1) 'Missing pending configuration notice'
+    }
+    $events = @(Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$since} |
+        Where-Object { $_.ProviderName -ceq 'Backrun' -and $_.ProcessId -in $queryPids })
+    Assert-Result ($events.Count -eq 0) 'All-task check wrote program events'
+    foreach ($task in $before.Keys) {
+        Assert-Result ((Confirm-TestTask $task).Xml -ceq $before[$task]) 'All-task check modified a task definition'
+    }
+    Assert-Result (!(Test-Path -LiteralPath $log) -and @(Get-Observations $Name).Count -eq 0 -and
+        (Test-Alive $child.PID) -and (Wait-RuntimePhase $active 'handoff').supervisorPid -eq $live.supervisorPid) 'All-task check created output or changed a running instance'
+    $null = Invoke-CLI @('stop', $active)
+    foreach ($task in $active, $broken, $Name) { Remove-Demo $task }
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

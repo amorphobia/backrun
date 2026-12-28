@@ -12,7 +12,7 @@ import (
 type Request struct {
 	Command, Name, NewName         string
 	Key, Value                     string
-	Help, JSON                     bool
+	Help, JSON, All                bool
 	System, Reverse                bool
 	Limit                          int
 	Stream                         string
