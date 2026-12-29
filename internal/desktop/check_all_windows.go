@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -24,7 +25,7 @@ func (m *manager) openChecks() {
 	m.editing = true
 	d := &checkDialog{selected: -1}
 	d.window = mygo.NewWindow(mygo.WindowOptions{
-		Title: "检查全部任务", Parent: m.window, Modal: true, DisableMinimize: true, SkipTaskbar: true,
+		Title: i18n.Text().GUIChecksTitle, Parent: m.window, Modal: true, DisableMinimize: true, SkipTaskbar: true,
 		Width: 760, Height: 442, MinWidth: 550, MinHeight: 288,
 		Content: ui.View(func(c *ui.Context) {
 			applyTheme(c, isModern())
@@ -61,12 +62,12 @@ func (m *manager) openChecks() {
 func (m *manager) showCheck(checked scheduler.Task, row core.TaskCheck) {
 	t := m.current()
 	if t.Name != checked.Name {
-		m.message = "任务已不存在或无法读取，请重新检查"
+		m.message = i18n.Text().GUICheckGone
 		return
 	}
 	m.page = detailCheck
 	if !t.SameDefinition(checked) || t.State != checked.State {
-		m.message = "任务已变化，请重新检查"
+		m.message = i18n.Text().GUICheckChanged
 		return
 	}
 	if t.Active() {
@@ -117,6 +118,7 @@ func (d *checkDialog) filter() {
 }
 
 func (d *checkDialog) content(c *ui.Context) string {
+	msg := i18n.Text()
 	t := c.Theme()
 	action := ""
 	ui.Column(c).Fill().Padding(12, 14).Gap(12).Children(func() {
@@ -124,27 +126,27 @@ func (d *checkDialog) content(c *ui.Context) string {
 			summary := d.report.Summary()
 			switch {
 			case d.loading:
-				summary = "正在检查全部任务…"
+				summary = msg.GUICheckingAll
 			case d.err != nil:
-				summary = "无法读取任务列表"
+				summary = msg.GUITaskListFailed
 			}
 			ui.Text(c, summary).Grow(1).Basis(0)
-			if ui.Checkbox(c, &d.issuesOnly, "仅显示异常和提示").Disabled(d.loading || d.err != nil).Changed() {
+			if ui.Checkbox(c, &d.issuesOnly, msg.GUIIssuesOnly).Disabled(d.loading || d.err != nil).Changed() {
 				d.filter()
 			}
 		})
 		ui.Column(c).Grow(1).FillWidth().Background(paper(c)).Border(1, t.Border).Radius(t.Radius).Children(func() {
 			switch {
 			case d.loading:
-				ui.Text(c, "正在检查运行条件和配置状态…").Padding(14).TextColor(t.TextMuted)
+				ui.Text(c, msg.GUICheckingAllHint).Padding(14).TextColor(t.TextMuted)
 			case d.err != nil:
 				ui.Scroll(c).Fill().Padding(14).Children(func() {
 					ui.Text(c, d.err.Error()).Selectable().TextColor(t.Danger)
 				})
 			case len(d.report.Tasks) == 0:
-				ui.Text(c, "没有可检查的任务").Padding(14).TextColor(t.TextMuted)
+				ui.Text(c, msg.GUINoChecks).Padding(14).TextColor(t.TextMuted)
 			case len(d.rows) == 0:
-				ui.Text(c, "没有异常或提示").Padding(14).TextColor(t.TextMuted)
+				ui.Text(c, msg.GUINoIssues).Padding(14).TextColor(t.TextMuted)
 			default:
 				if d.table(c) {
 					action = "open"
@@ -152,15 +154,15 @@ func (d *checkDialog) content(c *ui.Context) string {
 			}
 		})
 		ui.Row(c).FillWidth().Shrink(0).Gap(8).Children(func() {
-			if ui.Button(c, "重新检查").Height(30).Disabled(d.loading).Tooltip("F5").Clicked() || (!d.loading && c.Shortcut(0, ui.KeyF5)) {
+			if ui.Button(c, msg.GUIRecheck).Height(30).Disabled(d.loading).Tooltip("F5").Clicked() || (!d.loading && c.Shortcut(0, ui.KeyF5)) {
 				action = "refresh"
 			}
 			valid := !d.loading && d.err == nil && d.selected >= 0 && d.selected < len(d.rows)
 			ui.Spacer(c)
-			if ui.PrimaryButton(c, "查看任务").Height(30).Width(88).Disabled(!valid).Tooltip("双击任务或按 Enter 查看运行检查").Clicked() {
+			if ui.PrimaryButton(c, msg.GUIViewTask).Height(30).Width(88).Disabled(!valid).Tooltip(msg.GUIViewTaskHint).Clicked() {
 				action = "open"
 			}
-			if ui.Button(c, "关闭").Height(30).Width(78).Clicked() || c.Shortcut(0, ui.KeyEscape) {
+			if ui.Button(c, msg.GUIClose).Height(30).Width(78).Clicked() || c.Shortcut(0, ui.KeyEscape) {
 				action = "close"
 			}
 		})
@@ -169,16 +171,17 @@ func (d *checkDialog) content(c *ui.Context) string {
 }
 
 func (d *checkDialog) table(c *ui.Context) bool {
+	msg := i18n.Text()
 	t := c.Theme()
 	width, _ := c.Size()
 	nameWidth := min(240, width*0.25)
 	ui.Row(c).FillWidth().Padding(8, 12).Gap(12).Shrink(0).Children(func() {
-		ui.Text(c, "任务名称").Width(nameWidth).TextColor(t.TextMuted)
-		ui.Text(c, "检查结果").Width(68).TextColor(t.TextMuted)
-		ui.Text(c, "说明").TextColor(t.TextMuted)
+		ui.Text(c, msg.GUITaskName).Width(nameWidth).TextColor(t.TextMuted)
+		ui.Text(c, msg.GUIResult).Width(68).TextColor(t.TextMuted)
+		ui.Text(c, msg.GUIDetails).TextColor(t.TextMuted)
 	})
 	ui.Divider(c)
-	list := ui.List(c, &d.list, len(d.rows)).Grow(1).FillWidth().Label("检查结果列表").AutoFocus()
+	list := ui.List(c, &d.list, len(d.rows)).Grow(1).FillWidth().Label(msg.GUIResultsList).AutoFocus()
 	list.Rows(func(row ui.ListRow) {
 		c := row.Context
 		item := d.rows[row.Index]

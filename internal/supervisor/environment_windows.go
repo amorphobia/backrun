@@ -20,7 +20,7 @@ func taskEnvironment(rules []config.EnvVar) ([]uint16, error) {
 	}
 	inherited := os.Environ()
 	if inherited == nil {
-		return nil, errors.New("无法读取监管进程环境")
+		return nil, errors.New("cannot read supervisor environment")
 	}
 	return environmentBlock(inherited, rules)
 }

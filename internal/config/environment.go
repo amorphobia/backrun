@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/amorphobia/backrun/internal/i18n"
 )
 
 // EnvVar is one task-local rule. An empty Value still defines a variable
@@ -21,7 +23,7 @@ func IsEnvKey(key string) bool {
 func ValidateEnvName(name string) error {
 	if name == "" || strings.TrimSpace(name) != name || strings.Contains(name, "=") ||
 		strings.IndexFunc(name, unicode.IsControl) >= 0 || !validText(name) {
-		return errors.New("环境变量名不能为空或包含等号、控制字符、首尾空白或 XML 不支持的字符")
+		return errors.New(i18n.Text().AppEnvNameInvalid)
 	}
 	return nil
 }
@@ -31,10 +33,10 @@ func (v EnvVar) validate() error {
 		return err
 	}
 	if v.Unset && (v.Expand || v.Value != "") {
-		return errors.New("屏蔽环境变量时不能指定值或展开标记")
+		return errors.New(i18n.Text().AppEnvUnsetInvalid)
 	}
 	if !validText(v.Value) {
-		return errors.New("环境变量值含有 XML 不支持的字符")
+		return errors.New(i18n.Text().AppEnvValueInvalid)
 	}
 	return nil
 }
@@ -47,13 +49,13 @@ func ParseEnv(key, arg string) (EnvVar, error) {
 		var ok bool
 		v.Name, v.Value, ok = strings.Cut(arg, "=")
 		if !ok {
-			return EnvVar{}, errors.New("请按 NAME=VALUE 指定环境变量，设置空值时保留等号")
+			return EnvVar{}, errors.New(i18n.Text().AppEnvAssignmentInvalid)
 		}
 		v.Expand = key == "env-expand"
 	case "unset-env":
 		v.Name, v.Unset = arg, true
 	default:
-		return EnvVar{}, errors.New("未知环境变量操作")
+		return EnvVar{}, errors.New(i18n.Text().AppEnvActionInvalid)
 	}
 	if err := v.validate(); err != nil {
 		return EnvVar{}, err
@@ -80,7 +82,7 @@ func validateEnvironment(vars []EnvVar) error {
 		}
 		key := EnvNameKey(v.Name)
 		if seen[key] {
-			return errors.New("环境变量名重复，名称不区分大小写")
+			return errors.New(i18n.Text().AppEnvNameDuplicate)
 		}
 		seen[key] = true
 	}

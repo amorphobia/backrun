@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29', 'T30')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29', 'T30'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -28,13 +28,16 @@ function Wait-Result([scriptblock] $Condition, [string] $Message, [int] $Seconds
 # Explicitly wait and inspect each exit code. ArgumentList preserves the
 # Windows argv boundary even when the invoking shell would drop empty strings.
 function Invoke-CLI([string[]] $Argv, [switch] $Fail, [string] $Program = $runner, [switch] $CheckError,
-    [ref] $ProcessID, [string] $Editor, [switch] $Details) {
+    [ref] $ProcessID, [string] $Editor, [switch] $Details, [string] $Language = 'zh-CN') {
     $info = [Diagnostics.ProcessStartInfo]::new($Program)
     $info.UseShellExecute = $false
     $info.WorkingDirectory = $scratch
     $info.RedirectStandardOutput = $true
     $info.RedirectStandardError = $true
     $info.StandardOutputEncoding = $info.StandardErrorEncoding = [Text.Encoding]::UTF8
+    # Existing text assertions cover Chinese. T30 also switches the language
+    # without changing Windows preferences or the environment of the runner.
+    $info.Environment['BACKRUN_LANG'] = $Language
     if ($Editor) { $info.Environment['EDITOR'] = $Editor }
     foreach ($arg in $Argv) { $info.ArgumentList.Add($arg) }
     $proc = [Diagnostics.Process]::Start($info)
@@ -417,9 +420,16 @@ function Test-T10([string] $Name) {
     }
     $message = $events[0].Properties[0].Value
     Assert-Result ($message -notlike '*must-not-be-logged*' -and $message -match 'stdout.*Win32 32\b') 'Missing error code or arguments or environment leaked into event'
+    Assert-Result ($events[0].Properties.Count -eq 2) 'Expected original English text and structured details'
+    $encoded = $events[0].Properties[1].Value
+    $payload = $encoded | ConvertFrom-Json
+    Assert-Result ($encoded -notlike '*must-not-be-logged*' -and $payload.v -eq 1 -and $payload.key -ceq 'task-failed' -and
+        $payload.name -ceq $Name -and $payload.args.stage -ceq 'stdout' -and $payload.args.win32 -eq 32) 'Invalid task failure details or leaked secrets'
     $history = @(Invoke-CLI @('events', $Name, '-j') | ConvertFrom-Json)
+    $english = @(Invoke-CLI @('--lang', 'en', 'events', $Name, '-j') | ConvertFrom-Json)
     Assert-Result ($history.Count -eq 1 -and $history[0].id -eq 104 -and $history[0].level -eq 'error' -and
-        "[$Name] $($history[0].message)" -ceq $message) 'Failed launch logged a start or lost the original event'
+        $history[0].message -match '打开 stdout 失败.*Win32 32' -and
+        "[$Name] $($english[0].message)" -ceq $message) 'Failed launch logged a start or lost the original event'
     Write-Host "Application event 104: $message"
 }
 
@@ -896,6 +906,10 @@ function Test-T21([string] $Name) {
     $events = @(Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$since} |
         Where-Object { $_.ProviderName -ceq 'Backrun' })
     $failure = @($events | Where-Object ProcessId -EQ $failed)
+    foreach ($item in $failure) {
+        Assert-Result ($item.Properties.Count -eq 2 -and !$item.Properties[1].Value.Contains($secret) -and
+            ($item.Properties[1].Value | ConvertFrom-Json).v -eq 1) 'Missing structured program event or secret in event data'
+    }
     Assert-Result (($failure.Id -join ',') -ceq '402,501,401' -and
         $failure[1].Properties[0].Value.Contains('import')) 'CLI failure lifecycle or command missing'
     Assert-Result (@($events | Where-Object { $_.ProcessId -in @($first, $second) }).Count -eq 0) 'Event queries wrote new events'
@@ -1541,6 +1555,50 @@ function Test-T29([string] $Name) {
         $restart.Dispose()
     }
     Remove-Demo $slow
+}
+
+function Test-T30([string] $Base) {
+    $Name = "$Base ] sample"
+    $secret = "T30-private-$id"
+    New-Demo $Name -Code 23 -Extra @('--lang', 'en', $secret)
+    $null = Invoke-CLI @('set', $Name, 'restart', 'on-failure')
+    $null = Invoke-CLI @('set', $Name, 'restart-delay', '1m')
+    $null = Invoke-CLI @('set', $Name, 'env', "T30=$secret")
+    $cn = Invoke-CLI @('info', $Name) -Language 'zh'
+    $us = Invoke-CLI @('info', $Name) -Language 'en'
+    Assert-Result ($cn.Contains('启动参数') -and $us.Contains('Arguments') -and
+        $cn -ceq (Invoke-CLI @('--lang=zh-Hans', 'info', $Name) -Language 'en-US') -and
+        $us -ceq (Invoke-CLI @('-L', 'en-US', 'info', $Name))) 'Language aliases or precedence failed'
+    foreach ($command in 'info', 'status') {
+        $zhJSON = Invoke-CLI @($command, $Name, '-j')
+        $enJSON = Invoke-CLI @($command, '-j', $Name) -Language 'en-US'
+        Assert-Result ($zhJSON -ceq $enJSON) "Language affected $command JSON"
+    }
+    $xml = Invoke-CLI @('export', $Name, '-')
+    Assert-Result ($xml -ceq (Invoke-CLI @('export', $Name, '-') -Language 'en-US') -and
+        $xml.Contains('--lang')) 'Language affected XML or swallowed an application argument'
+    $since = Get-Date
+    $null = Invoke-CLI @('start', $Name) -Language 'en'
+    $null = Wait-RuntimePhase $Name 'waiting'
+    $null = Invoke-CLI @('stop', $Name)
+    Remove-Demo $Name
+    $zh = @(Invoke-CLI @('events', $Name, '-j') | ConvertFrom-Json)
+    $en = @(Invoke-CLI @('-L=en', 'events', '-j', $Name) | ConvertFrom-Json)
+    Assert-Result (($zh.id -join ',') -ceq '301,201,202,303' -and $en.Count -eq $zh.Count) 'Lifecycle events missing'
+    for ($i = 0; $i -lt $zh.Count; $i++) {
+        Assert-Result ($en[$i].time -eq $zh[$i].time -and $en[$i].id -eq $zh[$i].id -and
+            $en[$i].name -ceq $Name -and $zh[$i].name -ceq $Name -and $en[$i].level -ceq $zh[$i].level -and
+            $en[$i].message -cne $zh[$i].message) 'Task filtering, language or event identity changed'
+    }
+    Assert-Result ($zh[2].message -match '退出码 23.*1m0s' -and $en[2].message -match 'code 23.*1m0s') 'Missing localized retry data'
+    $raw = @(Get-WinEvent -FilterHashtable @{ LogName='Application'; Id=202; StartTime=$since } |
+        Where-Object { $_.ProviderName -eq 'Backrun' -and $_.Properties[0].Value.Contains($Name) })
+    Assert-Result ($raw.Count -eq 1 -and $raw[0].Properties.Count -eq 2 -and
+        $raw[0].Properties[0].Value -ceq "[$Name] $($en[2].message)" -and
+        !$raw[0].Properties[1].Value.Contains($secret)) 'Unexpected raw event text, payload or count'
+    $entry = $raw[0].Properties[1].Value | ConvertFrom-Json
+    Assert-Result ($entry.v -eq 1 -and $entry.name -ceq $Name -and $entry.args.code -eq 23 -and
+        $entry.args.count -eq 0 -and $entry.args.delay -ceq '1m0s') 'Missing structured retry data'
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

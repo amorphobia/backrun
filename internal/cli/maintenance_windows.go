@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/version"
 	"golang.org/x/text/width"
@@ -17,11 +18,11 @@ import (
 func printVersion(out io.Writer) error {
 	revision, modified := version.Revision()
 	if revision == "" {
-		revision = "未知"
+		revision = i18n.Text().CLIUnknown
 	} else if modified {
 		revision += "-dirty"
 	}
-	_, err := fmt.Fprintf(out, "Backrun %s\nGit 提交    %s\n构建平台    %s/%s\nGo 版本     %s\n",
+	_, err := fmt.Fprintf(out, i18n.Text().CLIVersion,
 		version.Number, revision, runtime.GOOS, runtime.GOARCH, runtime.Version())
 	return err
 }
@@ -55,7 +56,7 @@ func (r checkReport) writeText(out io.Writer, issuesOnly bool) error {
 			return err
 		}
 	}
-	_, err := fmt.Fprintf(out, "检查完成，%d 个错误，%d 个警告。\n", r.Errors, r.Warnings)
+	_, err := fmt.Fprintf(out, i18n.Text().CLICheckTotals, r.Errors, r.Warnings)
 	return err
 }
 
@@ -66,14 +67,14 @@ func check(out io.Writer, t scheduler.Task, asJSON bool) error {
 	}
 	if asJSON {
 		err = json.NewEncoder(out).Encode(report)
-	} else if _, err = fmt.Fprintf(out, "任务名称    %s\n\n", report.Name); err == nil {
+	} else if _, err = fmt.Fprintf(out, i18n.Text().CLICheckTaskName, report.Name); err == nil {
 		err = report.writeText(out, false)
 	}
 	if err != nil {
 		return err
 	}
 	if report.Errors != 0 {
-		return fmt.Errorf("任务 %q 的运行条件检查未通过", report.Name)
+		return fmt.Errorf(i18n.Text().CLICheckFailed, report.Name)
 	}
 	return nil
 }
@@ -102,19 +103,21 @@ func printCheckAll(out io.Writer, report core.AllReport, asJSON bool) error {
 		}
 	} else {
 		// A single very long name should not push every other row off screen.
-		nameWidth := displayCells("任务名称")
+		m := i18n.Text()
+		nameWidth, levelWidth := displayCells(m.CLITaskName), displayCells(m.CLIResult)
 		for _, task := range report.Tasks {
 			nameWidth = max(nameWidth, min(32, displayCells(task.Name)))
+			levelWidth = max(levelWidth, displayCells(task.LevelText()))
 		}
 		row := func(name, level, summary string) error {
 			gap := strings.Repeat(" ", max(0, nameWidth-displayCells(name))+2)
 			if summary != "" {
-				level += strings.Repeat(" ", max(0, displayCells("检查结果")-displayCells(level))+2) + summary
+				level += strings.Repeat(" ", levelWidth-displayCells(level)+2) + summary
 			}
 			_, err := fmt.Fprintln(out, name+gap+level)
 			return err
 		}
-		if err := row("任务名称", "检查结果", "说明"); err != nil {
+		if err := row(m.CLITaskName, m.CLIResult, m.CLIDetails); err != nil {
 			return err
 		}
 		for _, task := range report.Tasks {
@@ -127,7 +130,7 @@ func printCheckAll(out io.Writer, report core.AllReport, asJSON bool) error {
 		}
 	}
 	if report.Errors != 0 {
-		return fmt.Errorf("%d 个任务的运行条件检查未通过", report.Errors)
+		return fmt.Errorf(i18n.Text().CLIChecksFailed, report.Errors)
 	}
 	return nil
 }

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"golang.org/x/sys/windows"
 )
 
@@ -49,7 +50,7 @@ func Read(file string, in io.Reader) (string, config.Config, error) {
 	var base string
 	if file == "-" {
 		if in == nil {
-			return "", config.Config{}, errors.New("缺少 XML 输入流")
+			return "", config.Config{}, errors.New(i18n.Text().AppXMLInput)
 		}
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -72,10 +73,10 @@ func Read(file string, in io.Reader) (string, config.Config, error) {
 	const maxSize = 16 << 20
 	data, err := io.ReadAll(io.LimitReader(in, maxSize+1))
 	if err != nil {
-		return "", config.Config{}, fmt.Errorf("读取 XML 失败: %w", err)
+		return "", config.Config{}, fmt.Errorf(i18n.Text().AppXMLRead, err)
 	}
 	if len(data) > maxSize {
-		return "", config.Config{}, errors.New("单个任务的 XML 不能超过 16 MiB")
+		return "", config.Config{}, errors.New(i18n.Text().AppXMLSize)
 	}
 	return config.DecodeExport(data, base)
 }

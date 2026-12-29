@@ -9,6 +9,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/amorphobia/backrun/internal/i18n"
 	"golang.org/x/sys/windows"
 )
 
@@ -43,10 +44,10 @@ func (q Query) matches(e Entry) bool {
 // retained events. Never interpolate task names into XPath.
 func Read(q Query) ([]Entry, error) {
 	if q.System && q.Name != "" {
-		return nil, errors.New("程序事件不能按任务名筛选")
+		return nil, errors.New(i18n.Text().EventQuerySystemName)
 	}
 	if q.Limit < 0 {
-		return nil, errors.New("事件条数不能为负数")
+		return nil, errors.New(i18n.Text().EventLimitNegative)
 	}
 	// EvtQuery's result set must stay on its creating OS thread.
 	runtime.LockOSThread()
@@ -56,7 +57,7 @@ func Read(q Query) ([]Entry, error) {
 	query, _, err := evtQuery.Call(0, uintptr(unsafe.Pointer(channel)), uintptr(unsafe.Pointer(filter)),
 		evtQueryChannelPath|evtQueryReverseDirection)
 	if query == 0 {
-		return nil, fmt.Errorf("查询 Windows 应用程序日志: %w", err)
+		return nil, fmt.Errorf(i18n.Text().EventQueryApplication, err)
 	}
 	defer evtClose.Call(query)
 
@@ -71,14 +72,14 @@ func Read(q Query) ([]Entry, error) {
 			if err == windows.ERROR_NO_MORE_ITEMS {
 				return entries, nil
 			}
-			return nil, fmt.Errorf("读取 Windows 应用程序日志: %w", err)
+			return nil, fmt.Errorf(i18n.Text().EventReadApplication, err)
 		}
 		for _, handle := range batch[:count] {
 			entry, err := render(handle, buf)
 			evtClose.Call(handle)
 			// Closing the query also closes any unconsumed batch handles.
 			if err != nil {
-				return nil, fmt.Errorf("读取 Backrun 事件: %w", err)
+				return nil, fmt.Errorf(i18n.Text().EventReadRecord, err)
 			}
 			if !q.matches(entry) {
 				continue
@@ -137,6 +138,9 @@ func decode(data []byte) (Entry, error) {
 	}
 	if len(record.Data) != 0 {
 		e.Message = record.Data[0]
+		if len(record.Data) == 2 && e.localize(record.Data[1]) {
+			return e, nil
+		}
 		// A task name can itself contain a closing bracket and space.
 		if i := strings.LastIndex(e.Message, "] "); e.Scope == "task" && i > 1 && e.Message[0] == '[' {
 			e.Name, e.Message = e.Message[1:i], e.Message[i+2:]

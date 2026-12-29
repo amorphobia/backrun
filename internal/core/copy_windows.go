@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/scheduler"
 )
 
@@ -42,7 +43,7 @@ func (s *Service) CopyUnchanged(original scheduler.Task, newName string, cfg con
 		return err
 	}
 	if !current.SameDefinition(original) {
-		return errors.New("原任务已被其他进程修改，请刷新后重试")
+		return errors.New(i18n.Text().AppOriginalChanged)
 	}
 	return s.Add(newName, cfg)
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -26,7 +27,7 @@ func newRestartToggle(enabled bool, initial string) restartToggle {
 
 func (t *restartToggle) field(c *ui.Context, label, caption, off string, value *string) {
 	editorField(c, label, func() {
-		ui.TextInput(c, value).Label(label + "输入框").Placeholder(off).Width(120).Disabled(!t.enabled)
+		ui.TextInput(c, value).Label(fmt.Sprintf(i18n.Text().GUIInputLabel, label)).Placeholder(off).Width(120).Disabled(!t.enabled)
 		if ui.Checkbox(c, &t.enabled, caption).Changed() {
 			*value, t.other = t.other, *value
 		}
@@ -35,38 +36,39 @@ func (t *restartToggle) field(c *ui.Context, label, caption, off string, value *
 
 func (e *taskEditor) validateRestart() error {
 	if e.backoff.enabled && e.draft.RestartMaxDelay == "" {
-		return errors.New("启用指数退避时，请填写最大延迟")
+		return errors.New(i18n.Text().GUIBackoffRequired)
 	}
 	if e.limited.enabled && e.draft.Limit() == 0 {
-		return errors.New("连续重启次数上限必须为正整数")
+		return errors.New(i18n.Text().GUILimitInvalid)
 	}
 	return e.draft.ValidateRestart()
 }
 
 func (e *taskEditor) restart(c *ui.Context) {
+	msg := i18n.Text()
 	never := "never"
 	if e.original.Restart == "" {
 		never = "" // Preserve an omitted default after switching back.
 	}
-	editorField(c, "自动重启", func() {
+	editorField(c, msg.GUIAutoRestart, func() {
 		ui.RadioGroup(c, func() {
-			ui.Radio(c, &e.draft.Restart, never, "从不")
-			ui.Radio(c, &e.draft.Restart, "on-failure", "失败时")
-			ui.Radio(c, &e.draft.Restart, "always", "始终")
-		}).Row().Gap(18).Label("自动重启")
+			ui.Radio(c, &e.draft.Restart, never, msg.GUINever)
+			ui.Radio(c, &e.draft.Restart, "on-failure", msg.GUIOnFailure)
+			ui.Radio(c, &e.draft.Restart, "always", msg.GUIAlways)
+		}).Row().Gap(18).Label(msg.GUIAutoRestart)
 	})
-	editorField(c, "初始延迟", func() {
-		ui.TextInput(c, &e.draft.RestartDelay).Label("初始延迟输入框").Placeholder("5s").Width(120)
-		ui.Text(c, "例如 500ms、10s 或 1m").Grow(1).TextColor(c.Theme().TextMuted)
+	editorField(c, msg.GUIInitialDelay, func() {
+		ui.TextInput(c, &e.draft.RestartDelay).Label(fmt.Sprintf(msg.GUIInputLabel, msg.GUIInitialDelay)).Placeholder("5s").Width(120)
+		ui.Text(c, msg.GUIDelayExample).Grow(1).TextColor(c.Theme().TextMuted)
 	})
-	e.backoff.field(c, "最大延迟", "指数退避", "固定延迟", &e.draft.RestartMaxDelay)
-	e.limited.field(c, "重启上限", "限制连续重启次数", "不限", &e.draft.RestartLimit)
-	editorField(c, "稳定运行", func() {
-		ui.TextInput(c, &e.draft.RestartResetAfter).Label("稳定运行时间").Placeholder("1m").Width(120)
-		ui.Text(c, "进程树运行满此时长后重置次数和延迟").Grow(1).TextColor(c.Theme().TextMuted)
+	e.backoff.field(c, msg.GUIMaxDelay, msg.GUIBackoff, msg.GUIFixedDelay, &e.draft.RestartMaxDelay)
+	e.limited.field(c, msg.GUILimit, msg.GUILimitRetries, msg.GUIUnlimited, &e.draft.RestartLimit)
+	editorField(c, msg.GUIResetAfter, func() {
+		ui.TextInput(c, &e.draft.RestartResetAfter).Label(msg.GUIStableTime).Placeholder("1m").Width(120)
+		ui.Text(c, msg.GUIStableHint).Grow(1).TextColor(c.Theme().TextMuted)
 	})
 	ui.Divider(c)
-	editorField(c, "预计间隔", func() {
+	editorField(c, msg.GUIIntervals, func() {
 		if err := e.validateRestart(); err != nil {
 			ui.Text(c, err.Error()).Grow(1).MinWidth(0).TextColor(c.Theme().Danger)
 			return
@@ -74,9 +76,9 @@ func (e *taskEditor) restart(c *ui.Context) {
 		ui.Text(c, retryPreview(e.draft)).Grow(1).MinWidth(0)
 	})
 	if e.limited.enabled {
-		editorHint(c, "首次启动不计入上限。用尽次数后，若本轮运行未满稳定时长就退出，将停止重试。")
+		editorHint(c, msg.GUILimitHint)
 	}
-	editorHint(c, "自动重启沿用监管器启动时的配置。")
+	editorHint(c, msg.GUIRestartHint)
 }
 
 func retryDuration(d time.Duration) string {
@@ -90,14 +92,15 @@ func retryDuration(d time.Duration) string {
 }
 
 func retryPreview(cfg config.Config) string {
+	msg := i18n.Text()
 	if cfg.Policy() == "never" {
-		return "不自动重启"
+		return msg.GUINoRestart
 	}
 	limit := cfg.Limit()
 	if cfg.RetryDelay(0) == cfg.RetryDelay(1) {
-		text := "固定 " + retryDuration(cfg.Delay())
+		text := fmt.Sprintf(msg.GUIFixedInterval, retryDuration(cfg.Delay()))
 		if limit > 0 {
-			text += fmt.Sprintf("，最多连续重启 %d 次", limit)
+			text = fmt.Sprintf(msg.GUIMaxConsecutive, text, limit)
 		}
 		return text
 	}
@@ -117,23 +120,24 @@ func retryPreview(cfg config.Config) string {
 }
 
 func restartSummary(cfg config.Config) string {
+	msg := i18n.Text()
 	if cfg.Policy() == "never" {
-		return "从不"
+		return msg.GUINever
 	}
-	text := "失败时"
+	text := msg.GUIOnFailure
 	if cfg.Policy() == "always" {
-		text = "始终"
+		text = msg.GUIAlways
 	}
 	if cfg.MaxDelay() == 0 {
-		text += "，延迟 " + retryDuration(cfg.Delay())
+		text = fmt.Sprintf(msg.GUIDelayed, text, retryDuration(cfg.Delay()))
 	} else {
-		text += "，指数退避 " + retryDuration(cfg.Delay()) + " 至 " + retryDuration(cfg.MaxDelay())
+		text = fmt.Sprintf(msg.GUIWithBackoff, text, retryDuration(cfg.Delay()), retryDuration(cfg.MaxDelay()))
 	}
 	if n := cfg.Limit(); n > 0 {
-		text += fmt.Sprintf("，连续上限 %d 次", n)
+		text = fmt.Sprintf(msg.GUIWithLimit, text, n)
 	}
 	if cfg.MaxDelay() > 0 || cfg.Limit() > 0 || cfg.RestartResetAfter != "" {
-		text += "，稳定运行 " + retryDuration(cfg.ResetAfter()) + " 后重置"
+		text = fmt.Sprintf(msg.GUIWithReset, text, retryDuration(cfg.ResetAfter()))
 	}
 	return text
 }

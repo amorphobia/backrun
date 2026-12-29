@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 )
 
 type envDetails struct {
@@ -38,7 +39,7 @@ func describeEnv(rules []config.EnvVar) []envDetails {
 
 func envInfoText(items []envDetails) string {
 	if len(items) == 0 {
-		return "继承，无自定义规则"
+		return i18n.Text().CLIInheritedEnvironment
 	}
 	lines := make([]string, len(items))
 	for i, item := range items {
@@ -47,19 +48,19 @@ func envInfoText(items []envDetails) string {
 			lines[i] += "=" + singleLine(*item.Value)
 		}
 	}
-	return strings.Join(lines, "\n            ")
+	return strings.Join(lines, "\n")
 }
 
 // Import previews and get summaries deliberately omit saved values.
 func envPreview(items []envDetails) string {
 	if len(items) == 0 {
-		return "继承，无自定义规则"
+		return i18n.Text().CLIInheritedEnvironment
 	}
 	lines := make([]string, len(items))
 	for i, item := range items {
 		lines[i] = item.Name + " (" + item.Action + ")"
 	}
-	return strings.Join(lines, "\n            ")
+	return strings.Join(lines, "\n")
 }
 
 func listEnv(out io.Writer, c config.Config) error {
@@ -74,10 +75,10 @@ func listEnv(out io.Writer, c config.Config) error {
 func getEnvValue(out io.Writer, c config.Config, name string) error {
 	v, ok := c.LookupEnv(name)
 	if !ok {
-		return fmt.Errorf("环境变量 %q 没有任务规则，按默认方式继承", name)
+		return fmt.Errorf(i18n.Text().CLINoEnvironmentRule, name)
 	}
 	if v.Unset {
-		return fmt.Errorf("环境变量 %q 已屏蔽，没有可读取的值", name)
+		return fmt.Errorf(i18n.Text().CLIUnsetVariable, name)
 	}
 	_, err := fmt.Fprintln(out, v.Value)
 	return err

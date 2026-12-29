@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 )
 
 type Request struct {
@@ -54,21 +55,21 @@ func Parse(args []string) (Request, error) {
 	}
 	if helpOption.matches(args[0]) {
 		if len(args) != 1 {
-			return r, errors.New("全局帮助不接受额外参数")
+			return r, errors.New(i18n.Text().CLIGlobalHelpExtra)
 		}
 		r.Help = true
 		return r, nil
 	}
 	if versionOption.matches(args[0]) {
 		if len(args) != 1 {
-			return r, errors.New("全局版本选项不接受额外参数")
+			return r, errors.New(i18n.Text().CLIGlobalVersionExtra)
 		}
 		return Request{Command: "version"}, nil
 	}
 	r.Command = args[0]
 	cmd := findCommand(r.Command)
 	if cmd == nil {
-		return r, fmt.Errorf("未知命令 %q", r.Command)
+		return r, fmt.Errorf(i18n.Text().CLIUnknownCommand, r.Command)
 	}
 	switch r.Command {
 	case "add":
@@ -85,7 +86,7 @@ func Parse(args []string) (Request, error) {
 	if r.Help {
 		return r, nil
 	}
-	usage := fmt.Errorf("%s 的参数不正确", r.Command)
+	usage := fmt.Errorf(i18n.Text().CLIInvalidArguments, r.Command)
 	switch r.Command {
 	case "help":
 		if len(tail) == 0 {
@@ -95,7 +96,7 @@ func Parse(args []string) (Request, error) {
 			return r, usage
 		}
 		if findCommand(tail[0]) == nil {
-			return r, fmt.Errorf("未知命令 %q", tail[0])
+			return r, fmt.Errorf(i18n.Text().CLIUnknownCommand, tail[0])
 		}
 		return Request{Command: tail[0], Help: true}, nil
 	case "version":
@@ -115,7 +116,7 @@ func Parse(args []string) (Request, error) {
 			return r, usage
 		}
 	default:
-		return r, fmt.Errorf("未知命令 %q", r.Command)
+		return r, fmt.Errorf(i18n.Text().CLIUnknownCommand, r.Command)
 	}
 	r.Name = tail[0]
 	return r, config.ValidateName(r.Name)
@@ -128,19 +129,19 @@ func (r *Request) parseSetting(args []string) error {
 		return nil
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("%s 的参数不正确", r.Command)
+		return fmt.Errorf(i18n.Text().CLIInvalidArguments, r.Command)
 	}
 	r.Key = args[0]
 	if r.Command == "set" {
 		if r.Key == "arguments" {
 			if len(args) < 2 || args[1] != "--" {
-				return errors.New("请在 arguments 后使用 -- 分隔目标程序的参数")
+				return errors.New(i18n.Text().CLIMissingArgumentSeparator)
 			}
 			r.Config.Arguments = args[2:]
 			return config.ValidateArguments(r.Config.Arguments)
 		}
 		if len(args) != 2 {
-			return errors.New("请指定配置项和值")
+			return errors.New(i18n.Text().CLIMissingKeyValue)
 		}
 		if config.IsEnvKey(r.Key) {
 			var err error
@@ -159,7 +160,7 @@ func (r *Request) parseSetting(args []string) error {
 		return nil
 	}
 	if len(args) != 1 {
-		return fmt.Errorf("%s 的参数不正确", r.Command)
+		return fmt.Errorf(i18n.Text().CLIInvalidArguments, r.Command)
 	}
 	if r.Key == "arguments" {
 		return nil

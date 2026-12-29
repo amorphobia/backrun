@@ -98,16 +98,16 @@ type comFailure struct{}
 func (comFailure) Error() string   { return "sensitive details" }
 func (comFailure) HRESULT() uint32 { return 0x80070005 }
 
-func TestFailureText(t *testing.T) {
+func TestGUIFailure(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
 		want string
 	}{
-		{fmt.Errorf("secret: %w", comFailure{}), "读取失败，HRESULT 0x80070005"},
-		{fmt.Errorf("secret: %w", windows.ERROR_FILE_NOT_FOUND), "读取失败，Win32 2"},
-		{fmt.Errorf("secret"), "读取失败"},
+		{fmt.Errorf("secret: %w", comFailure{}), "GUI 读取任务列表失败，HRESULT 0x80070005"},
+		{fmt.Errorf("secret: %w", windows.ERROR_FILE_NOT_FOUND), "GUI 读取任务列表失败，Win32 2"},
+		{fmt.Errorf("secret"), "GUI 读取任务列表失败"},
 	} {
-		if got := FailureText("读取", tc.err); got != tc.want {
+		if got := GUIFailure("read-tasks", tc.err).Text(GUIFailed); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)
 		}
 	}

@@ -7,6 +7,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/amorphobia/backrun/internal/i18n"
 )
 
 var taskRoot = xml.Name{Space: "urn:backrun:task", Local: "Backrun"}
@@ -116,7 +118,7 @@ var children = map[string][]string{
 
 func (c *Config) readAttributes(start xml.StartElement, root xml.Name) error {
 	if start.Name.Space != root.Space {
-		return errors.New("Backrun XML 命名空间不匹配")
+		return errors.New(i18n.Text().AppXMLNamespace)
 	}
 	tag := start.Name.Local
 	isRule := tag == "Variable" || tag == "Unset"
@@ -125,7 +127,7 @@ func (c *Config) readAttributes(start xml.StartElement, root xml.Name) error {
 	version := xml.Name{Local: "version"}
 	for _, a := range start.Attr {
 		if seen[a.Name] {
-			return errors.New("Backrun XML 属性重复")
+			return errors.New(i18n.Text().AppXMLDuplicateAttribute)
 		}
 		seen[a.Name] = true
 		switch {
@@ -133,21 +135,21 @@ func (c *Config) readAttributes(start xml.StartElement, root xml.Name) error {
 			// Namespace declarations have already been resolved by Decoder.
 		case start.Name == root && a.Name == version:
 			if a.Value != "1" {
-				return errors.New("不支持的 Backrun 配置版本")
+				return errors.New(i18n.Text().AppXMLVersionUnsupported)
 			}
 		case isRule && a.Name == (xml.Name{Local: "name"}):
 			v.Name = a.Value
 		case tag == "Variable" && a.Name == (xml.Name{Local: "expand"}):
 			if a.Value != "true" && a.Value != "false" {
-				return errors.New("环境变量的 expand 属性仅支持 true 或 false")
+				return errors.New(i18n.Text().AppXMLExpand)
 			}
 			v.Expand = a.Value == "true"
 		default:
-			return errors.New("Backrun XML 含有未知属性")
+			return errors.New(i18n.Text().AppXMLUnknownAttribute)
 		}
 	}
 	if start.Name == root && !seen[version] {
-		return errors.New("缺少 Backrun 配置版本")
+		return errors.New(i18n.Text().AppXMLVersionMissing)
 	}
 	if isRule {
 		c.Environment = append(c.Environment, v)
@@ -198,7 +200,7 @@ func (c *parsedXML) decode(r io.Reader, root xml.Name) error {
 		if err != nil {
 			// Decoder errors may contain malformed input, including secrets.
 			line, column := d.InputPos()
-			return fmt.Errorf("Backrun XML 无效（第 %d 行，第 %d 列）", line, column)
+			return fmt.Errorf(i18n.Text().AppXMLInvalid, line, column)
 		}
 		parent := stack[len(stack)-1]
 		switch t := token.(type) {
@@ -206,15 +208,15 @@ func (c *parsedXML) decode(r io.Reader, root xml.Name) error {
 			key := t.Name.Local
 			if parent == "" {
 				if t.Name != root || seen[key] {
-					return fmt.Errorf("需要唯一的 %s 根元素，命名空间为 %s", root.Local, root.Space)
+					return fmt.Errorf(i18n.Text().AppXMLRoot, root.Local, root.Space)
 				}
 			} else if !slices.Contains(children[parent], key) || (seen[key] && parent != "Arguments" && parent != "Environment") {
 				line, column := d.InputPos()
-				return fmt.Errorf("Backrun XML 元素未知、重复或位置无效（第 %d 行，第 %d 列）", line, column)
+				return fmt.Errorf(i18n.Text().AppXMLElementInvalid, line, column)
 			}
 			if err := c.readAttributes(t, root); err != nil {
 				line, column := d.InputPos()
-				return fmt.Errorf("%w（第 %d 行，第 %d 列）", err, line, column)
+				return fmt.Errorf(i18n.Text().AppXMLLocation, err, line, column)
 			}
 			seen[key] = true
 			stack = append(stack, key)
@@ -222,7 +224,7 @@ func (c *parsedXML) decode(r io.Reader, root xml.Name) error {
 			if parent == "Arg" || parent == "Variable" || values[parent] != nil {
 				text.Write(t)
 			} else if parent == "Unset" || strings.Trim(string(t), " \t\r\n") != "" {
-				return errors.New("Backrun XML 容器含有意外文本")
+				return errors.New(i18n.Text().AppXMLUnexpectedText)
 			}
 		case xml.EndElement:
 			if parent == "Arg" {
@@ -231,7 +233,7 @@ func (c *parsedXML) decode(r io.Reader, root xml.Name) error {
 				c.Environment[len(c.Environment)-1].Value = text.String()
 			} else if value := values[parent]; value != nil {
 				if text.Len() == 0 && parent != "Description" {
-					return fmt.Errorf("Backrun XML 元素 %s 不能为空", parent)
+					return fmt.Errorf(i18n.Text().AppXMLEmptyElement, parent)
 				}
 				*value = text.String()
 			}
@@ -240,18 +242,18 @@ func (c *parsedXML) decode(r io.Reader, root xml.Name) error {
 		case xml.Comment:
 		case xml.ProcInst:
 			if root != exportRoot || offset != 0 || t.Target != "xml" || !xmlDeclaration.Match(t.Inst) {
-				return errors.New("只支持文档开头的 XML 1.0 UTF-8 声明")
+				return errors.New(i18n.Text().AppXMLDeclaration)
 			}
 		default:
-			return errors.New("Backrun XML 不支持指令")
+			return errors.New(i18n.Text().AppXMLDirective)
 		}
 	}
 	if !seen[root.Local] {
-		return errors.New("缺少 Backrun 配置")
+		return errors.New(i18n.Text().AppXMLMissing)
 	}
 	if seen["Autostart"] {
 		if autostart != "true" && autostart != "false" {
-			return errors.New("Autostart 仅支持 true 或 false")
+			return errors.New(i18n.Text().AppXMLAutostart)
 		}
 		c.Autostart = autostart == "true"
 	}

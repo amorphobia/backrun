@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 )
 
 // The two operands stay ordered even when options appear between them.
@@ -24,7 +25,7 @@ func (r *Request) parseAdd(cmd *commandHelp, args []string) error {
 			}
 			// Preserve the existing "add -- -name path" escape.
 			if len(operands) != 0 || len(args) == 0 {
-				return errors.New("请在目标参数分隔符 -- 前指定任务名和程序路径")
+				return errors.New(i18n.Text().CLIAddOperandsBeforeSeparator)
 			}
 			operands = append(operands, args[0])
 			args = args[1:]
@@ -32,7 +33,7 @@ func (r *Request) parseAdd(cmd *commandHelp, args []string) error {
 		}
 		if !strings.HasPrefix(arg, "-") {
 			if len(operands) == 2 {
-				return errors.New("目标程序的参数必须放在 -- 之后")
+				return errors.New(i18n.Text().CLIAddArgumentsAfterSeparator)
 			}
 			operands = append(operands, arg)
 			continue
@@ -45,7 +46,7 @@ func (r *Request) parseAdd(cmd *commandHelp, args []string) error {
 		}
 		if opt == helpOption {
 			if inline {
-				return fmt.Errorf("%s 不接受选项值", name)
+				return fmt.Errorf(i18n.Text().CLIFlagTakesNoValue, name)
 			}
 			r.Help = true
 			return nil
@@ -55,7 +56,7 @@ func (r *Request) parseAdd(cmd *commandHelp, args []string) error {
 				value = "true"
 			} else {
 				if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-					return fmt.Errorf("%s 需要 %s，值以 - 开头时请使用 %s=值", name, opt.metavar, name)
+					return fmt.Errorf(i18n.Text().CLIFlagNeedsValue, name, opt.metavar, name)
 				}
 				value, args = args[0], args[1:]
 			}
@@ -72,12 +73,12 @@ func (r *Request) parseAdd(cmd *commandHelp, args []string) error {
 			continue
 		}
 		if _, exists := values[opt.long]; exists {
-			return fmt.Errorf("重复指定选项 %s", opt.long)
+			return fmt.Errorf(i18n.Text().CLIDuplicateOption, opt.long)
 		}
 		values[opt.long] = value
 	}
 	if len(operands) != 2 {
-		return errors.New("请指定任务名和程序路径")
+		return errors.New(i18n.Text().CLIAddMissingOperands)
 	}
 	r.Name = operands[0]
 	if err := config.ValidateName(r.Name); err != nil {

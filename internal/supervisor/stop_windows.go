@@ -1,7 +1,6 @@
 package supervisor
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
@@ -21,7 +20,7 @@ func (a *attempt) stopJob(job windows.Handle, c config.Config, log *events) *fai
 	var drained, forced bool
 	if method == "auto" || method == "ctrl-c" {
 		if sendCtrlC(job) {
-			sent = "Ctrl+C"
+			sent = "ctrl-c"
 			if method == "auto" {
 				drained, forced = a.waitJob(job, started.Add(timeout/2))
 			}
@@ -30,16 +29,17 @@ func (a *attempt) stopJob(job windows.Handle, c config.Config, log *events) *fai
 	if !drained && !forced && (method == "wm-close" || method == "auto") && time.Now().Before(deadline) {
 		if sendWindowClose(job) {
 			if sent != "" {
-				sent += "、"
+				sent = "both"
+			} else {
+				sent = "wm-close"
 			}
-			sent += "WM_CLOSE"
 		}
 	}
 	if !drained && !forced && sent != "" {
 		drained, forced = a.waitJob(job, deadline)
 	}
 	if drained {
-		log.emit(eventlog.GracefulStop, "发送 "+sent+" 后进程树已退出")
+		log.emit(eventlog.GracefulStop, eventlog.Signaled(sent, 0))
 		return nil
 	}
 	if n, err := activeProcesses(job); err == nil && n == 0 {
@@ -47,20 +47,20 @@ func (a *attempt) stopJob(job windows.Handle, c config.Config, log *events) *fai
 	}
 	switch {
 	case method == "force" || forced:
-		log.emit(eventlog.ForcedStop, "按请求强制终止进程树")
+		log.emit(eventlog.ForcedStop, eventlog.Message{})
 	case sent == "":
-		log.emit(eventlog.StopFallback, "无法发送停止请求（"+method+"），强制终止进程树")
+		log.emit(eventlog.StopFallback, eventlog.Unavailable(method))
 	default:
-		log.emit(eventlog.StopFallback, fmt.Sprintf("发送 %s 后等待 %s 超时，强制终止进程树", sent, timeout))
+		log.emit(eventlog.StopFallback, eventlog.Signaled(sent, timeout))
 	}
 	if err := windows.TerminateJobObject(job, 1); err != nil {
-		return &failure{eventlog.Job, "强制终止进程树", err}
+		return &failure{eventlog.Job, "terminate-job", err}
 	}
 	// Termination can be asynchronous. Keep the Job alive until it drains.
 	for {
 		n, err := activeProcesses(job)
 		if err != nil {
-			return &failure{eventlog.Job, "确认进程树退出", err}
+			return &failure{eventlog.Job, "wait-job", err}
 		}
 		if n == 0 {
 			return nil

@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/winargs"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -30,7 +31,7 @@ func withShell(f func() error) error {
 	defer runtime.UnlockOSThread()
 	err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED)
 	if err != nil && !errors.Is(err, syscall.Errno(windows.S_FALSE)) {
-		return fmt.Errorf("初始化 Windows Shell: %w", err)
+		return fmt.Errorf(i18n.Text().AppShellInit, err)
 	}
 	defer windows.CoUninitialize()
 	return f()
@@ -38,7 +39,7 @@ func withShell(f func() error) error {
 
 func result(op string, hr uintptr) error {
 	if int32(hr) < 0 {
-		return fmt.Errorf("%s 失败 (HRESULT 0x%08X)", op, uint32(hr))
+		return fmt.Errorf(i18n.Text().AppShellResult, op, uint32(hr))
 	}
 	return nil
 }
@@ -66,11 +67,11 @@ func textAssociation(kind uintptr) (string, error) {
 		if uint32(hr) == 0x80070483 {
 			return "", nil
 		} // ERROR_NO_ASSOCIATION
-		if err := result("查询文本编辑器", hr); err != nil {
+		if err := result(i18n.Text().AppQueryEditor, hr); err != nil {
 			return "", err
 		}
 		if hr != 0 || size > uint32(len(buf)) {
-			return "", errors.New("系统返回的文件关联过长")
+			return "", errors.New(i18n.Text().AppAssociationTooLong)
 		}
 		return windows.UTF16ToString(buf), nil
 	}
@@ -90,7 +91,7 @@ func DefaultApplication() (Application, error) {
 			if err != nil {
 				return err
 			}
-			app = Application{Name: "记事本", id: filepath.Join(dir, "notepad.exe"), direct: true}
+			app = Application{Name: i18n.Text().AppNotepad, id: filepath.Join(dir, "notepad.exe"), direct: true}
 			return nil
 		}
 		exe, _ := textAssociation(assocExecutable)
@@ -105,7 +106,7 @@ func DefaultApplication() (Application, error) {
 			app.direct = plainEditor(exe, command)
 		}
 		if app.Name == "" {
-			app.Name = "默认文本编辑器"
+			app.Name = i18n.Text().AppDefaultEditor
 			if filepath.IsAbs(exe) {
 				app.Name = filepath.Base(exe)
 			}
@@ -150,7 +151,7 @@ func (a Application) openDefault(owner uintptr, path string) error {
 	if a.direct {
 		cmd := exec.Command(a.id, path)
 		if err := cmd.Start(); err != nil {
-			return fmt.Errorf("使用 %s 打开日志: %w", a.Name, err)
+			return fmt.Errorf(i18n.Text().AppOpenLog, a.Name, err)
 		}
 		return cmd.Process.Release()
 	}
@@ -180,7 +181,7 @@ func (a Application) openDefault(owner uintptr, path string) error {
 		return nil
 	})
 	if err != nil && !errors.Is(err, windows.ERROR_CANCELLED) {
-		return fmt.Errorf("使用 %s 打开日志: %w", a.Name, err)
+		return fmt.Errorf(i18n.Text().AppOpenLog, a.Name, err)
 	}
 	return nil
 }
@@ -204,7 +205,7 @@ func Choose(owner uintptr, path string) error {
 		if uint32(hr) == 0x800704C7 {
 			return nil
 		} // HRESULT_FROM_WIN32(ERROR_CANCELLED)
-		return result("选择其他应用", hr)
+		return result(i18n.Text().AppChooseApp, hr)
 	})
 }
 
@@ -219,11 +220,11 @@ func Reveal(_ uintptr, path string) error {
 		}
 		var pidl unsafe.Pointer
 		hr, _, _ := parseDisplayName.Call(uintptr(unsafe.Pointer(file)), 0, uintptr(unsafe.Pointer(&pidl)), 0, 0)
-		if err := result("定位日志文件", hr); err != nil {
+		if err := result(i18n.Text().AppLocateLog, hr); err != nil {
 			return err
 		}
 		defer windows.CoTaskMemFree(pidl)
 		hr, _, _ = openFolderAndSelect.Call(uintptr(pidl), 0, 0, 0)
-		return result("打开所在文件夹", hr)
+		return result(i18n.Text().AppOpenFolder, hr)
 	})
 }

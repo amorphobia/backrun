@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"golang.org/x/sys/windows"
 )
@@ -21,28 +22,47 @@ type CheckResult struct {
 	Message string `json:"message"`
 }
 
-var checkLabels = map[string]string{
-	"definition": "任务定义", "supervisor": "监管程序", "executable": "目标程序",
-	"working-directory": "工作目录", "stdin": "标准输入", "stdout": "标准输出", "stderr": "标准错误",
-	"runtime": "运行实例", "config": "配置状态", "version": "监管版本",
+func (r CheckResult) Label() string {
+	m := i18n.Text()
+	switch r.Key {
+	case "definition":
+		return m.AppLabelDefinition
+	case "supervisor":
+		return m.AppLabelSupervisor
+	case "executable":
+		return m.AppLabelExecutable
+	case "working-directory":
+		return m.AppLabelDirectory
+	case "stdin":
+		return m.AppLabelStdin
+	case "stdout":
+		return m.AppLabelStdout
+	case "stderr":
+		return m.AppLabelStderr
+	case "runtime":
+		return m.AppLabelRuntime
+	case "config":
+		return m.AppLabelConfig
+	case "version":
+		return m.AppLabelVersion
+	}
+	return ""
 }
-
-func (r CheckResult) Label() string { return checkLabels[r.Key] }
 
 func (r CheckResult) LevelText() string { return checkLevelText(r.Level) }
 
 func checkLevelText(level string) string {
 	switch level {
 	case "ok":
-		return "正常"
+		return i18n.Text().AppLevelOK
 	case "notice":
-		return "提示"
+		return i18n.Text().AppLevelNotice
 	case "warning":
-		return "警告"
+		return i18n.Text().AppLevelWarning
 	case "error":
-		return "错误"
+		return i18n.Text().AppLevelError
 	}
-	return "未知"
+	return i18n.Text().AppUnknown
 }
 
 func CountCheckIssues(checks []CheckResult) (errors, warnings int) {
@@ -66,7 +86,7 @@ func Check(t scheduler.Task, preview bool) ([]CheckResult, error) {
 	}
 	self, err := os.Stat(exe)
 	if err != nil {
-		return nil, fmt.Errorf("检查当前监管程序: %w", err)
+		return nil, fmt.Errorf(i18n.Text().AppCheckCurrent, err)
 	}
 	c := t.Config
 	for _, p := range []*string{&c.Stdin, &c.Stdout, &c.Stderr} {
@@ -74,17 +94,17 @@ func Check(t scheduler.Task, preview bool) ([]CheckResult, error) {
 			*p = ""
 		}
 	}
-	def := CheckResult{Key: "definition", Level: "ok", Message: "配置有效"}
+	def := CheckResult{Key: "definition", Level: "ok", Message: i18n.Text().AppCheckValid}
 	if config.ValidateName(t.Name) != nil || c.Validate() != nil {
-		def.Level, def.Message = "error", "任务名称或配置无效"
+		def.Level, def.Message = "error", i18n.Text().AppCheckInvalid
 	} else if t.State == "Disabled" {
-		def.Level, def.Message = "warning", "计划任务已禁用"
+		def.Level, def.Message = "warning", i18n.Text().AppCheckDisabled
 	} else if t.State == "Unknown" {
-		def.Level, def.Message = "warning", "调度器状态未知"
+		def.Level, def.Message = "warning", i18n.Text().AppCheckUnknown
 	}
 	probe := func(key, path string) CheckResult {
 		if preview && strings.HasPrefix(filepath.FromSlash(path), `\\`) {
-			return CheckResult{key, "warning", path, "预览时跳过网络或设备路径"}
+			return CheckResult{key, "warning", path, i18n.Text().AppCheckPreview}
 		}
 		return checkPath(key, path, self)
 	}
@@ -102,50 +122,50 @@ func Check(t scheduler.Task, preview bool) ([]CheckResult, error) {
 func checkPath(key, path string, self os.FileInfo) CheckResult {
 	output := key == "stdout" || key == "stderr"
 	if (key == "stdin" || output) && path == "" {
-		return CheckResult{key, "ok", "NUL", "使用空设备"}
+		return CheckResult{key, "ok", "NUL", i18n.Text().AppCheckNUL}
 	}
 	if !filepath.IsAbs(path) {
-		return CheckResult{key, "error", path, "需要绝对路径"}
+		return CheckResult{key, "error", path, i18n.Text().AppCheckAbsolute}
 	}
 	if config.IsSpecialPath(path) {
-		return CheckResult{key, "warning", path, "跳过设备或特殊路径检查"}
+		return CheckResult{key, "warning", path, i18n.Text().AppCheckDevice}
 	}
 	info, err := os.Stat(path)
 	if output && errors.Is(err, os.ErrNotExist) {
 		parent, err := os.Stat(filepath.Dir(path))
 		if err != nil {
-			return CheckResult{key, "error", path, "父目录" + accessFailure(err)}
+			return CheckResult{key, "error", path, fmt.Sprintf(i18n.Text().AppCheckParent, accessFailure(err))}
 		}
 		if !parent.IsDir() {
-			return CheckResult{key, "error", path, "父路径不是目录"}
+			return CheckResult{key, "error", path, i18n.Text().AppCheckParentInvalid}
 		}
-		return CheckResult{key, "ok", path, "文件尚未创建，仅确认父目录存在"}
+		return CheckResult{key, "ok", path, i18n.Text().AppCheckMissingOutput}
 	}
 	if err != nil {
 		return CheckResult{key, "error", path, accessFailure(err)}
 	}
 	if key == "working-directory" {
 		if !info.IsDir() {
-			return CheckResult{key, "error", path, "需要目录"}
+			return CheckResult{key, "error", path, i18n.Text().AppCheckDirectory}
 		}
-		return CheckResult{key, "ok", path, "目录存在"}
+		return CheckResult{key, "ok", path, i18n.Text().AppCheckDirectoryExists}
 	}
 	if !info.Mode().IsRegular() {
-		return CheckResult{key, "error", path, "需要普通文件"}
+		return CheckResult{key, "error", path, i18n.Text().AppCheckFile}
 	}
 	if key == "supervisor" && !os.SameFile(info, self) {
-		return CheckResult{key, "warning", path, "已注册的监管程序与当前 Backrun 是不同文件"}
+		return CheckResult{key, "warning", path, i18n.Text().AppCheckOtherSupervisor}
 	}
 	if key == "supervisor" || key == "executable" {
-		return CheckResult{key, "ok", path, "文件存在"}
+		return CheckResult{key, "ok", path, i18n.Text().AppCheckFileExists}
 	}
 	if err := probeStream(path, output); err != nil {
 		return CheckResult{key, "error", path, accessFailure(err)}
 	}
 	if output {
-		return CheckResult{key, "ok", path, "可追加"}
+		return CheckResult{key, "ok", path, i18n.Text().AppCheckAppend}
 	}
-	return CheckResult{key, "ok", path, "可读取"}
+	return CheckResult{key, "ok", path, i18n.Text().AppCheckRead}
 }
 
 // Match the supervisor's access and sharing flags, but never create,
@@ -171,14 +191,14 @@ func accessFailure(err error) string {
 	var code syscall.Errno
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return "不存在"
+		return i18n.Text().AppAccessMissing
 	case errors.Is(err, os.ErrPermission):
-		return "访问被拒绝"
+		return i18n.Text().AppAccessDenied
 	case errors.Is(err, windows.ERROR_SHARING_VIOLATION), errors.Is(err, windows.ERROR_LOCK_VIOLATION):
-		return "文件被占用，共享冲突"
+		return i18n.Text().AppAccessBusy
 	case errors.As(err, &code):
-		return fmt.Sprintf("无法访问（Win32 %d）", code)
+		return fmt.Sprintf(i18n.Text().AppAccessCode, code)
 	default:
-		return "无法访问"
+		return i18n.Text().AppAccessFailed
 	}
 }

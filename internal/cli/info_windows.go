@@ -10,6 +10,7 @@ import (
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/winargs"
@@ -62,62 +63,93 @@ func describeStatus(t scheduler.Task) taskStatus {
 }
 
 func historyText(t scheduler.Task) (string, string) {
-	result := "未知"
+	result := i18n.Text().CLIUnknown
 	if t.LastResult != nil {
 		result = fmt.Sprintf("%d (0x%08X)", *t.LastResult, *t.LastResult)
 	}
-	return cmp.Or(t.LastRun, "未知"), result
+	return cmp.Or(t.LastRun, i18n.Text().CLIUnknown), result
 }
 
 func argumentText(args []string) string {
-	return cmp.Or(winargs.Format(args), "（无）")
+	return cmp.Or(winargs.Format(args), i18n.Text().CLINone)
 }
 
-func runtimeText(t scheduler.Task, d *instance.Details, sep string) string {
+// Align values and continuation lines by terminal cells in both languages.
+// An empty row separates groups. Status uses a tab instead of column padding.
+type detailRows [][2]string
+
+func (rows detailRows) text(sep string) string {
+	width := 12
+	if sep == "" {
+		for _, row := range rows {
+			width = max(width, displayCells(row[0])+2)
+		}
+	}
 	var b strings.Builder
-	row := func(label string, value any) { fmt.Fprintf(&b, "%s%s%v\n", label, sep, value) }
+	for _, row := range rows {
+		if row[0] != "" {
+			gap, value := sep, row[1]
+			if gap == "" {
+				gap = strings.Repeat(" ", width-displayCells(row[0]))
+				value = strings.ReplaceAll(value, "\n", "\n"+strings.Repeat(" ", width))
+			}
+			b.WriteString(row[0] + gap + value)
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func runtimeRows(t scheduler.Task, d *instance.Details) detailRows {
+	m := i18n.Text()
+	var rows detailRows
+	row := func(label, value string) { rows = append(rows, [2]string{label, value}) }
 	if d == nil {
 		if t.Active() {
-			row("运行实例", "未知")
-			row("配置状态", "未知")
+			row(m.CLIRuntime, m.CLIUnknown)
+			row(m.CLIConfigState, m.CLIUnknown)
 		}
-		return b.String()
+		return rows
 	}
-	row("运行阶段", d.PhaseText())
-	row("监管进程", fmt.Sprintf("PID %d", d.SupervisorPID))
-	row("监管版本", singleLine(d.BuildText()))
+	row(m.CLIPhase, d.PhaseText())
+	row(m.CLISupervisorProcess, fmt.Sprintf("PID %d", d.SupervisorPID))
+	row(m.CLISupervisorVersion, singleLine(d.BuildText()))
 	if d.VersionState == instance.VersionDifferent {
-		row("当前版本", singleLine(instance.CurrentBuildText()))
-		row("版本状态", "运行中的监管器版本不同")
+		row(m.CLICurrentVersion, singleLine(instance.CurrentBuildText()))
+		row(m.CLIVersionState, m.CLIVersionMismatch)
 	}
-	row("配置状态", d.ConfigText())
+	row(m.CLIConfigState, d.ConfigText())
 	if d.StopMethod != "" {
 		stop := singleLine(d.StopMethod)
 		if d.StopMethod != "force" && d.StopTimeout != "" {
-			stop += "，总超时 " + singleLine(d.StopTimeout)
+			stop = fmt.Sprintf(m.CLILiveStopTimeout, stop, singleLine(d.StopTimeout))
 		}
-		row("实例停止策略", stop)
+		row(m.CLILiveStopPolicy, stop)
 	}
 	if d.ProcessPID != nil {
-		row("目标进程", fmt.Sprintf("PID %d", *d.ProcessPID))
+		row(m.CLITargetProcess, fmt.Sprintf("PID %d", *d.ProcessPID))
 	}
-	round := "本轮"
+	start, duration := m.CLICurrentStart, m.CLICurrentDuration
 	if d.Phase == instance.Waiting {
-		round = "上轮"
+		start, duration = m.CLIPreviousStart, m.CLIPreviousDuration
 	}
-	row(round+"启动", d.StartedAt.Local().Format(time.DateTime))
-	row(round+"时长", d.UptimeText())
-	row("自动重启", fmt.Sprintf("%d 次", d.RestartCount))
+	row(start, d.StartedAt.Local().Format(time.DateTime))
+	row(duration, d.UptimeText())
+	row(m.CLIRestartTotal, fmt.Sprintf(m.CLICount, d.RestartCount))
 	if consecutive := d.ConsecutiveText(); consecutive != "" {
-		row("连续重启", consecutive)
+		row(m.CLIConsecutive, consecutive)
 	}
 	if d.Phase == instance.Waiting && d.RestartDelay != "" {
-		row("本次延迟", singleLine(d.RestartDelay))
+		row(m.CLICurrentDelay, singleLine(d.RestartDelay))
 	}
 	if d.NextRestartAt != nil {
-		row("下次重启", d.NextRestartAt.Local().Format(time.DateTime))
+		row(m.CLINextRestart, d.NextRestartAt.Local().Format(time.DateTime))
 	}
-	return b.String()
+	return rows
+}
+
+func runtimeText(t scheduler.Task, d *instance.Details, sep string) string {
+	return runtimeRows(t, d).text(sep)
 }
 
 func status(out io.Writer, t scheduler.Task, asJSON bool) error {
@@ -127,7 +159,7 @@ func status(out io.Writer, t scheduler.Task, asJSON bool) error {
 		return json.NewEncoder(out).Encode(s)
 	}
 	last, result := historyText(t)
-	_, err := fmt.Fprintf(out, "任务\t%s\n调度器状态\t%s\n登录自启\t%s\n上次运行\t%s\n上次结果\t%s\n%s",
+	_, err := fmt.Fprintf(out, i18n.Text().CLIStatus,
 		s.Name, s.State, t.Config.AutostartText(), last, result, runtimeText(t, s.Runtime, "\t"))
 	return err
 }
@@ -151,23 +183,25 @@ func describeTask(t scheduler.Task) taskInfo {
 	}
 }
 
-func (item taskInfo) policyText() string {
-	limit := "不限"
+func (item taskInfo) policyRows() detailRows {
+	m := i18n.Text()
+	limit := m.CLIUnlimited
 	if item.RestartLimit != 0 {
-		limit = fmt.Sprintf("%d 次", item.RestartLimit)
+		limit = fmt.Sprintf(m.CLICount, item.RestartLimit)
 	}
 	timeout := item.StopTimeout
 	if item.StopMethod == "force" {
-		timeout += "（直接终止时不使用）"
+		timeout = fmt.Sprintf(m.CLIUnusedTimeout, timeout)
 	}
-	return fmt.Sprintf(`重启策略    %s
-重启延迟    %s
-最大延迟    %s
-重启上限    %s
-稳定时长    %s
-停止方式    %s
-停止超时    %s`, item.Restart, item.RestartDelay, cmp.Or(item.RestartMaxDelay, "未设置（固定延迟）"), limit,
-		item.RestartResetAfter, item.StopMethod, timeout)
+	return detailRows{
+		{m.CLIRestartPolicy, item.Restart},
+		{m.CLIRestartDelay, item.RestartDelay},
+		{m.CLIMaxDelay, cmp.Or(item.RestartMaxDelay, m.CLIFixedDelay)},
+		{m.CLIRestartLimit, limit},
+		{m.CLIResetAfter, item.RestartResetAfter},
+		{m.CLIStopMethod, item.StopMethod},
+		{m.CLIStopTimeout, timeout},
+	}
 }
 
 func info(out io.Writer, t scheduler.Task, asJSON bool) error {
@@ -180,30 +214,33 @@ func info(out io.Writer, t scheduler.Task, asJSON bool) error {
 		return json.NewEncoder(out).Encode(item)
 	}
 	last, result := historyText(t)
-	_, err := fmt.Fprintf(out, `任务名称    %s
-任务说明    %s
-任务状态    %s
-登录自启    %s
-
-程序路径    %s
-启动参数    %s
-工作目录    %s
-环境变量    %s
-
-标准输入    %s
-标准输出    %s
-标准错误    %s
-
-%s
-
-上次运行    %s
-上次结果    %s
-
-监管程序    %s
-计划任务    %s
-%s`, item.Name, cmp.Or(singleLine(item.Description), "（无）"), item.State, t.Config.AutostartText(),
-		item.Executable, argumentText(item.Arguments), item.WorkingDirectory, envInfoText(item.Environment),
-		item.Stdin, item.Stdout, item.Stderr, item.policyText(),
-		last, result, item.Supervisor, item.TaskPath, runtimeText(t, item.Runtime, "    "))
+	m := i18n.Text()
+	rows := detailRows{
+		{m.CLITaskName, item.Name},
+		{m.CLITaskDescription, cmp.Or(singleLine(item.Description), m.CLINone)},
+		{m.CLITaskState, item.State},
+		{m.CLIStartAtLogon, t.Config.AutostartText()},
+		{},
+		{m.CLIExecutable, item.Executable},
+		{m.CLIArguments, argumentText(item.Arguments)},
+		{m.CLIWorkingDirectory, item.WorkingDirectory},
+		{m.CLIEnvironment, envInfoText(item.Environment)},
+		{},
+		{m.CLIStdin, item.Stdin},
+		{m.CLIStdout, item.Stdout},
+		{m.CLIStderr, item.Stderr},
+		{},
+	}
+	rows = append(rows, item.policyRows()...)
+	rows = append(rows, detailRows{
+		{},
+		{m.CLILastRun, last},
+		{m.CLILastResult, result},
+		{},
+		{m.CLISupervisorPath, item.Supervisor},
+		{m.CLITaskPath, item.TaskPath},
+	}...)
+	rows = append(rows, runtimeRows(t, item.Runtime)...)
+	_, err := io.WriteString(out, rows.text(""))
 	return err
 }

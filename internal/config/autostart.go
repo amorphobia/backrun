@@ -5,9 +5,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/amorphobia/backrun/internal/i18n"
 )
 
-var errAutostartDelay = errors.New("autostart-delay 需要非负整秒时长，如 0s、30s 或 1m30s")
+func invalidAutostartDelay() error { return errors.New(i18n.Text().AppAutoDelayInvalid) }
 
 // The trigger is the only source of truth, including when it is disabled.
 func (c Config) NeedsLogonTrigger() bool {
@@ -17,7 +19,7 @@ func (c Config) NeedsLogonTrigger() bool {
 func ParseAutostartDelay(s string) (time.Duration, error) {
 	d, err := time.ParseDuration(s)
 	if err != nil || d < 0 || d%time.Second != 0 {
-		return 0, errAutostartDelay
+		return 0, invalidAutostartDelay()
 	}
 	return d, nil
 }
@@ -46,12 +48,12 @@ func formatDelay(d time.Duration, hour, minute, second, sep string) string {
 }
 
 func (c Config) AutostartText() string {
-	state, prefix := "关闭", "，保留延迟 "
+	state, prefix := i18n.Text().AppAutoOff, i18n.Text().AppAutoDelaySaved
 	if c.Autostart {
-		state, prefix = "开启", "，延迟 "
+		state, prefix = i18n.Text().AppAutoOn, i18n.Text().AppAutoDelayActive
 	}
 	if c.AutostartDelay == 0 {
 		return state
 	}
-	return state + prefix + formatDelay(c.AutostartDelay, " 小时", " 分钟", " 秒", " ")
+	return state + prefix + formatDelay(c.AutostartDelay, i18n.Text().AppHoursSuffix, i18n.Text().AppMinutesSuffix, i18n.Text().AppSecondsSuffix, " ")
 }

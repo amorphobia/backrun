@@ -1,9 +1,6 @@
 package supervisor
 
 import (
-	"errors"
-	"fmt"
-	"syscall"
 	"time"
 
 	"github.com/amorphobia/backrun/internal/eventlog"
@@ -20,7 +17,7 @@ type failure struct {
 
 type events struct {
 	name  string
-	write func(uint32, string) error
+	write func(uint32, eventlog.Message) error
 	last  map[uint32]time.Time
 }
 
@@ -30,36 +27,24 @@ func newEvents(name string) *events {
 
 // The controller confirms the scheduler state and the supervisor's exit.
 func Stopped(name string) {
-	newEvents(name).emit(eventlog.Stopped, "已通过 Backrun 停止任务")
+	newEvents(name).emit(eventlog.Stopped, eventlog.Message{})
 }
 
 // SchedulerStop records a stop that bypassed the supervisor.
 func SchedulerStop(name string, forced bool) {
 	if forced {
-		newEvents(name).emit(eventlog.ForcedStop, "已按请求通过任务计划程序强制停止")
+		newEvents(name).emit(eventlog.ForcedStop, eventlog.ThroughScheduler())
 	} else {
-		newEvents(name).emit(eventlog.StopFallback, "监管器不可用或未响应，已通过任务计划程序强制停止")
+		newEvents(name).emit(eventlog.StopFallback, eventlog.ThroughScheduler())
 	}
 }
 
 func (e *events) fail(f *failure) uint32 {
-	result := uint32(failureBase) | f.id
-	// Do not format arbitrary wrapped errors. They can contain paths,
-	// serialized task data or command-line arguments.
-	var errno syscall.Errno
-	var com interface{ HRESULT() uint32 }
-	msg := fmt.Sprintf("Backrun 0x%08X，请检查任务定义和配置", result)
-	switch {
-	case errors.As(f.err, &com):
-		msg = fmt.Sprintf("HRESULT 0x%08X，请检查计划任务及其访问权限", com.HRESULT())
-	case errors.As(f.err, &errno):
-		msg = fmt.Sprintf("Win32 %d，%s", errno, errno.Error())
-	}
-	e.emit(f.id, f.stage+" 失败，"+msg)
-	return result
+	e.emit(f.id, eventlog.Failure(f.stage, f.err))
+	return uint32(failureBase) | f.id
 }
 
-func (e *events) emit(id uint32, msg string) {
+func (e *events) emit(id uint32, msg eventlog.Message) {
 	if e.last == nil {
 		e.last = make(map[uint32]time.Time)
 	}
@@ -69,5 +54,6 @@ func (e *events) emit(id uint32, msg string) {
 	}
 	e.last[id] = now
 	// A denied or unavailable Application log cannot change task results.
-	_ = e.write(id, "["+e.name+"] "+msg)
+	msg.Name = e.name
+	_ = e.write(id, msg)
 }

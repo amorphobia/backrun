@@ -1,0 +1,5 @@
+{
+  "LanguageMissing": "--lang 需要指定语言，如 en-US 或 zh-CN",
+  "LanguageRepeated": "不能重复指定 --lang",
+  "LanguageUnsupported": "不支持语言 %q，请使用 en-US 或 zh-CN"
+}

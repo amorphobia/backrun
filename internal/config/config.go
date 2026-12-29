@@ -12,6 +12,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/amorphobia/backrun/internal/i18n"
 )
 
 type Config struct {
@@ -37,7 +39,7 @@ func ValidateName(name string) error {
 	if name == "" || strings.TrimSpace(name) != name || strings.HasSuffix(name, ".") ||
 		strings.ContainsAny(name, "\\/:*?\"<>|") || strings.IndexFunc(name, unicode.IsControl) >= 0 ||
 		!filepath.IsLocal(name) || !validText(name) || len(utf16.Encode([]rune(name))) > 250 {
-		return errors.New("任务名无效，请缩短名称并避免路径分隔符、保留名、末尾句点和首尾空白")
+		return errors.New(i18n.Text().AppTaskNameInvalid)
 	}
 	return nil
 }
@@ -49,10 +51,10 @@ func ValidateNewName(name, newName string) error {
 		return err
 	}
 	if err := ValidateName(newName); err != nil {
-		return fmt.Errorf("新名称: %w", err)
+		return fmt.Errorf(i18n.Text().AppNewNameInvalid, err)
 	}
 	if strings.EqualFold(name, newName) {
-		return errors.New("新任务名不能与原任务名相同或仅大小写不同")
+		return errors.New(i18n.Text().AppNewNameMatches)
 	}
 	return nil
 }
@@ -80,7 +82,7 @@ func IsSpecialPath(path string) bool {
 
 func validatePath(path string) error {
 	if strings.TrimSpace(path) == "" || !validText(path) || strings.ContainsAny(path, "\"<>|*?") {
-		return errors.New("请指定有效的文件或目录路径")
+		return errors.New(i18n.Text().AppPathInvalid)
 	}
 	return nil
 }
@@ -168,10 +170,10 @@ func (c Config) ValidateStop() error {
 	switch c.StopMode() {
 	case "auto", "ctrl-c", "wm-close", "force":
 	default:
-		return errors.New("stop-method 仅支持 auto、ctrl-c、wm-close、force")
+		return errors.New(i18n.Text().AppStopMethodInvalid)
 	}
 	if c.StopDelay() <= 0 {
-		return errors.New("stop-timeout 需要正时长，如 10s")
+		return errors.New(i18n.Text().AppStopTimeoutInvalid)
 	}
 	return nil
 }
@@ -193,7 +195,7 @@ func (c Config) RetryDelay(consecutive uint64) time.Duration {
 func ValidateArguments(args []string) error {
 	for _, arg := range args {
 		if !validText(arg) {
-			return errors.New("目标参数含有 XML 不支持的字符")
+			return errors.New(i18n.Text().AppArgumentsInvalid)
 		}
 	}
 	return nil
@@ -201,14 +203,14 @@ func ValidateArguments(args []string) error {
 
 func (c Config) Validate() error {
 	if c.Executable == "" {
-		return errors.New("缺少目标程序路径")
+		return errors.New(i18n.Text().AppExecutableMissing)
 	}
 	for _, p := range []string{c.Executable, c.WorkingDirectory, c.Stdin, c.Stdout, c.Stderr} {
 		if p == "" {
 			continue
 		}
 		if _, err := absolute(p); err != nil || !filepath.IsAbs(p) {
-			return errors.New("配置中的路径必须是有效的绝对路径")
+			return errors.New(i18n.Text().AppAbsolutePathRequired)
 		}
 	}
 	if err := ValidateArguments(c.Arguments); err != nil {
@@ -218,10 +220,10 @@ func (c Config) Validate() error {
 		return err
 	}
 	if !validText(c.Description) {
-		return errors.New("说明含有 XML 不支持的字符")
+		return errors.New(i18n.Text().AppDescriptionInvalid)
 	}
 	if c.AutostartDelay < 0 || c.AutostartDelay%time.Second != 0 {
-		return errAutostartDelay
+		return invalidAutostartDelay()
 	}
 	if err := c.ValidateRestart(); err != nil {
 		return err
@@ -236,7 +238,7 @@ func (c Config) ValidateRestart() error {
 	}
 	// Check the pair only after all options have been applied, in any order.
 	if c.RestartMaxDelay != "" && c.MaxDelay() < c.Delay() {
-		return errors.New("restart-max-delay 不能小于 restart-delay")
+		return errors.New(i18n.Text().AppRestartCapTooSmall)
 	}
 	return nil
 }
@@ -245,21 +247,21 @@ func (c Config) validateRestartFields() error {
 	switch c.Policy() {
 	case "never", "on-failure", "always":
 	default:
-		return errors.New("restart 仅支持 never、on-failure、always")
+		return errors.New(i18n.Text().AppRestartPolicyInvalid)
 	}
 	if c.Delay() <= 0 {
-		return errors.New("restart-delay 需要正时长，如 5s")
+		return errors.New(i18n.Text().AppRestartDelayInvalid)
 	}
 	if c.RestartMaxDelay != "" && c.MaxDelay() <= 0 {
-		return errors.New("restart-max-delay 需要正时长，如 1m")
+		return errors.New(i18n.Text().AppRestartCapInvalid)
 	}
 	if c.RestartLimit != "" {
 		if _, err := strconv.ParseUint(c.RestartLimit, 10, 64); err != nil {
-			return errors.New("restart-limit 需要非负整数，0 表示不限制")
+			return errors.New(i18n.Text().AppRestartLimitInvalid)
 		}
 	}
 	if c.ResetAfter() <= 0 {
-		return errors.New("restart-reset-after 需要正时长，如 1m")
+		return errors.New(i18n.Text().AppRestartResetInvalid)
 	}
 	return nil
 }
@@ -306,7 +308,7 @@ func (c Config) Get(key string) (string, error) {
 			return s.Value, nil
 		}
 	}
-	return "", fmt.Errorf("未知配置项 %q，请查看 backrun help get", key)
+	return "", fmt.Errorf(i18n.Text().AppGetUnknown, key)
 }
 
 // With checks a setting independently of the target. Call Validate before
@@ -319,12 +321,12 @@ func (c Config) With(key string, value *string) (Config, error) {
 	switch key {
 	case "description":
 		if !validText(s) {
-			return c, errors.New("说明含有 XML 不支持的字符")
+			return c, errors.New(i18n.Text().AppDescriptionInvalid)
 		}
 		c.Description = s
 	case "autostart":
 		if value != nil && s != "true" && s != "false" {
-			return c, errors.New("autostart 仅支持 true 或 false")
+			return c, errors.New(i18n.Text().AppAutoInvalid)
 		}
 		c.Autostart = s == "true"
 	case "autostart-delay":
@@ -339,7 +341,7 @@ func (c Config) With(key string, value *string) (Config, error) {
 		}
 	case "executable", "working-directory", "stdin", "stdout", "stderr":
 		if key == "executable" && value == nil {
-			return c, errors.New("executable 是必填项，不能重置")
+			return c, errors.New(i18n.Text().AppExecutableRequired)
 		}
 		if value != nil {
 			path, err := absolute(s)
@@ -355,7 +357,7 @@ func (c Config) With(key string, value *string) (Config, error) {
 		*target[key] = s
 	case "restart", "restart-delay", "restart-max-delay", "restart-limit", "restart-reset-after", "stop-method", "stop-timeout":
 		if value != nil && s == "" {
-			return c, fmt.Errorf("%s 不能为空，恢复默认值请使用 reset", key)
+			return c, fmt.Errorf(i18n.Text().AppSettingEmpty, key)
 		}
 		target := map[string]*string{
 			"restart": &c.Restart, "restart-delay": &c.RestartDelay, "restart-max-delay": &c.RestartMaxDelay,
@@ -368,7 +370,7 @@ func (c Config) With(key string, value *string) (Config, error) {
 		}
 		return c, c.validateRestartFields()
 	default:
-		return c, fmt.Errorf("未知配置项 %q，请查看 backrun help set", key)
+		return c, fmt.Errorf(i18n.Text().AppSetUnknown, key)
 	}
 	return c, nil
 }

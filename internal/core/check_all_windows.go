@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
 )
@@ -89,7 +90,7 @@ func (t TaskCheck) WithRuntime(d *instance.Details) TaskCheck {
 		t.Checks = append(t.Checks, CheckResult{Key: key, Level: "notice", Message: message})
 	}
 	if d == nil {
-		notice("runtime", "运行实例信息不可用")
+		notice("runtime", i18n.Text().AppRuntimeUnavailable)
 		return t
 	}
 	t.Runtime = &CheckRuntime{ConfigState: d.ConfigState, ChangedKeys: d.ChangedKeys, VersionState: d.VersionState}
@@ -97,21 +98,21 @@ func (t TaskCheck) WithRuntime(d *instance.Details) TaskCheck {
 	case instance.ConfigPending:
 		notice("config", d.ConfigText())
 	case instance.ConfigUnknown:
-		notice("config", "配置生效状态未知")
+		notice("config", i18n.Text().AppConfigUnknown)
 	}
 	switch d.VersionState {
 	case instance.VersionDifferent:
-		notice("version", "监管器版本与当前 Backrun 不同")
+		notice("version", i18n.Text().AppVersionMismatch)
 	case instance.VersionUnknown:
-		notice("version", "无法确认监管器版本是否一致")
+		notice("version", i18n.Text().AppVersionUnconfirmed)
 	}
 	return t
 }
 
 func (r AllReport) Summary() string {
-	s := fmt.Sprintf("共 %d 个任务，%d 个错误，%d 个警告，%d 个提示", len(r.Tasks), r.Errors, r.Warnings, r.Notices)
+	s := fmt.Sprintf(i18n.Text().AppCheckTotals, len(r.Tasks), r.Errors, r.Warnings, r.Notices)
 	if r.Skipped > 0 {
-		s += fmt.Sprintf("，另跳过 %d 项", r.Skipped)
+		s += fmt.Sprintf(i18n.Text().AppCheckSkipped, r.Skipped)
 	}
 	return s
 }
@@ -129,10 +130,10 @@ func (t TaskCheck) Summary() string {
 			}
 			s := r.Message
 			if level != "notice" && r.Key != "definition" && !strings.Contains(s, r.Label()) {
-				s = r.Label() + s
+				s = fmt.Sprintf(i18n.Text().AppCheckIssue, r.Label(), s)
 			}
 			parts = append(parts, s)
 		}
 	}
-	return strings.Join(parts, "，")
+	return strings.Join(parts, i18n.Text().AppSummarySeparator)
 }

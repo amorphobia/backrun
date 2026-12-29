@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"syscall"
 
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/go-ole/go-ole"
 	"github.com/go-ole/go-ole/oleutil"
 	"golang.org/x/sys/windows"
@@ -20,7 +21,7 @@ type comError struct {
 }
 
 func (e *comError) Error() string {
-	return fmt.Sprintf("%s 失败 (HRESULT 0x%08X): %s", e.op, e.code, syscall.Errno(e.code))
+	return fmt.Sprintf(i18n.Text().AppCOMFailure, e.op, e.code, syscall.Errno(e.code))
 }
 func (e *comError) HRESULT() uint32 { return e.code }
 
@@ -75,7 +76,7 @@ func (b *batch) invoke(obj *ole.IDispatch, kind int16, name string, args ...any)
 func (b *batch) dispatch(obj *ole.IDispatch, kind int16, name string, args ...any) *ole.IDispatch {
 	d, _ := b.invoke(obj, kind, name, args...).(*ole.IDispatch)
 	if d == nil && b.err == nil {
-		b.err = fmt.Errorf("%s 未返回 COM 对象", name)
+		b.err = fmt.Errorf(i18n.Text().AppCOMObject, name)
 	}
 	return d
 }
@@ -97,14 +98,14 @@ func (b *batch) get(obj *ole.IDispatch, name string) any {
 func (b *batch) number(obj *ole.IDispatch, name string) int32 {
 	n, ok := b.get(obj, name).(int32)
 	if b.err == nil && !ok {
-		b.err = fmt.Errorf("%s 未返回整数", name)
+		b.err = fmt.Errorf(i18n.Text().AppCOMInteger, name)
 	}
 	return n
 }
 func (b *batch) text(obj *ole.IDispatch, name string) string {
 	s, ok := b.get(obj, name).(string)
 	if b.err == nil && !ok {
-		b.err = fmt.Errorf("%s 未返回文本", name)
+		b.err = fmt.Errorf(i18n.Text().AppCOMText, name)
 	}
 	return s
 }
@@ -119,7 +120,7 @@ type Store struct {
 func Open(create bool) (*Store, error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
-		return nil, fmt.Errorf("读取当前用户 SID: %w", err)
+		return nil, fmt.Errorf(i18n.Text().AppReadSID, err)
 	}
 	s := &Store{sid: user.User.Sid.String()}
 	runtime.LockOSThread()

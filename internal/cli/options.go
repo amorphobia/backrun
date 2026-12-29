@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 )
 
 // Options can surround the operands. A lone dash is an operand (a stream for
@@ -31,10 +32,10 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 			return err
 		}
 		if inline && opt.metavar == "" {
-			return fmt.Errorf("%s 不接受选项值", flag)
+			return fmt.Errorf(i18n.Text().CLIFlagTakesNoValue, flag)
 		}
 		if seen[opt.long] {
-			return fmt.Errorf("重复指定选项 %s", opt.long)
+			return fmt.Errorf(i18n.Text().CLIDuplicateOption, opt.long)
 		}
 		seen[opt.long] = true
 		switch opt.long {
@@ -63,7 +64,7 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 			r.GUI = true
 		case "--stdout", "--stderr":
 			if r.Stream != "" {
-				return errors.New("--stdout 和 --stderr 不能同时使用")
+				return errors.New(i18n.Text().CLIConflictingStreams)
 			}
 			r.Stream = strings.TrimPrefix(opt.long, "--")
 		case "--limit":
@@ -72,13 +73,13 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 			}
 			n, err := strconv.ParseUint(value, 10, strconv.IntSize-1)
 			if err != nil {
-				return errors.New("--limit 需要非负整数，0 表示全部记录")
+				return errors.New(i18n.Text().CLIInvalidLimit)
 			}
 			r.Limit = int(n)
 		case "--name":
 			if !inline {
 				if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-					return errors.New("请指定任务名，名称以 - 开头时使用 --name=名称")
+					return errors.New(i18n.Text().CLIMissingNameOption)
 				}
 				value, args = args[0], args[1:]
 			}
@@ -91,45 +92,45 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 	switch r.Command {
 	case "list":
 		if len(operands) != 0 {
-			return errors.New("list 不接受任务名")
+			return errors.New(i18n.Text().CLIListUnexpectedName)
 		}
 		return nil
 	case "info", "status", "check", "repair", "events", "log", "stop", "restart":
 		if r.All {
 			if len(operands) != 0 {
-				return errors.New("--all 不能与任务名同时使用")
+				return errors.New(i18n.Text().CLIAllUnexpectedName)
 			}
 			return nil
 		}
 		if len(operands) == 0 {
 			if r.Command == "check" {
-				return errors.New("check 需要指定任务名或 --all")
+				return errors.New(i18n.Text().CLICheckMissingName)
 			}
 			if r.Command != "repair" && r.Command != "events" {
-				return fmt.Errorf("%s 需要一个任务名", r.Command)
+				return fmt.Errorf(i18n.Text().CLICommandMissingName, r.Command)
 			}
 			if r.Rebind {
-				return errors.New("--rebind 必须指定一个已停止的任务")
+				return errors.New(i18n.Text().CLIRebindMissingTask)
 			}
 			return nil
 		}
 		if len(operands) > 1 {
-			return fmt.Errorf("%s 最多接受一个任务名", r.Command)
+			return fmt.Errorf(i18n.Text().CLITooManyNames, r.Command)
 		}
 		if r.System {
-			return errors.New("--system 不能与任务名同时使用")
+			return errors.New(i18n.Text().CLISystemUnexpectedName)
 		}
 		r.Name = operands[0]
 		return config.ValidateName(r.Name)
 	case "copy", "rename":
 		if len(operands) != 2 {
-			return fmt.Errorf("%s 需要原任务名和新任务名", r.Command)
+			return fmt.Errorf(i18n.Text().CLIMissingNamePair, r.Command)
 		}
 		r.Name, r.NewName = operands[0], operands[1]
 		return config.ValidateNewName(r.Name, r.NewName)
 	case "export":
 		if len(operands) != 2 {
-			return errors.New("请指定要导出的任务名和 XML 文件路径或 -")
+			return errors.New(i18n.Text().CLIMissingExportOperands)
 		}
 		r.Name, operands = operands[0], operands[1:]
 		if err := config.ValidateName(r.Name); err != nil {
@@ -137,7 +138,7 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 		}
 	}
 	if len(operands) != 1 || strings.TrimSpace(operands[0]) == "" {
-		return errors.New("请指定一个 XML 文件路径或 -")
+		return errors.New(i18n.Text().CLIMissingXMLPath)
 	}
 	r.File = operands[0]
 	return nil

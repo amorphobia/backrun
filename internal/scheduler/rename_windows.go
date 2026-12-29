@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 )
 
 func (s *Store) Rename(name, newName string) error {
@@ -30,7 +31,7 @@ func (s *Store) rename(name, newName string, expected *Task) error {
 		return err
 	}
 	if expected != nil && (!old.SameDefinition(*expected) || old.State != expected.State) {
-		return errors.New("原任务已被其他进程修改，请刷新后重试")
+		return errors.New(i18n.Text().AppOriginalChanged)
 	}
 
 	// Edit a detached definition, preserving the original supervisor path,
@@ -60,13 +61,13 @@ func finishRename(s renameStore, old, next Task, verifyErr error) error {
 		if err == nil {
 			return nil
 		}
-		err = fmt.Errorf("删除原任务 %q 失败: %w", old.Name, err)
+		err = fmt.Errorf(i18n.Text().AppDeleteOriginal, old.Name, err)
 	}
 	if _, checkErr := s.Get(old.Name); checkErr != nil {
-		return fmt.Errorf("重命名未完成: %w。无法确认原任务 %q，未删除新任务 %q: %w", err, old.Name, next.Name, checkErr)
+		return fmt.Errorf(i18n.Text().AppRenameUncertain, err, old.Name, next.Name, checkErr)
 	}
 	if undoErr := s.RemoveUnchanged(next); undoErr != nil {
-		return fmt.Errorf("重命名未完成: %w。回滚失败，请检查原任务 %q 和新任务 %q: %w", err, old.Name, next.Name, undoErr)
+		return fmt.Errorf(i18n.Text().AppRenameRollback, err, old.Name, next.Name, undoErr)
 	}
-	return fmt.Errorf("重命名失败，已撤销新任务 %q，保留原任务 %q: %w", next.Name, old.Name, err)
+	return fmt.Errorf(i18n.Text().AppRenameUndone, next.Name, old.Name, err)
 }

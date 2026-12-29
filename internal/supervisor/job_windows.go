@@ -47,7 +47,7 @@ func runOnce(c config.Config, env []uint16, log *events, round *attempt) (uint32
 			if round.live.WaitStop(0) {
 				return 0, nil
 			}
-			return 0, &failure{eventlog.Config, "等待重启许可", err}
+			return 0, &failure{eventlog.Config, "retry-permit", err}
 		}
 	}
 	process, f := launch(c, std, job, env, round)
@@ -58,11 +58,11 @@ func runOnce(c config.Config, env []uint16, log *events, round *attempt) (uint32
 		return 0, f
 	}
 	defer windows.CloseHandle(process)
-	log.emit(eventlog.Started, "目标进程已启动")
+	log.emit(eventlog.Started, eventlog.Message{})
 	if stop := round.live.StopHandle(); stop != 0 {
 		state, err := windows.WaitForMultipleObjects([]windows.Handle{stop, process}, false, windows.INFINITE)
 		if err != nil {
-			return 0, &failure{eventlog.Process, "等待首进程或停止请求", err}
+			return 0, &failure{eventlog.Process, "wait", err}
 		}
 		if state == windows.WAIT_OBJECT_0 {
 			return 0, round.stopJob(job, c, log)
@@ -94,16 +94,16 @@ func runOnce(c config.Config, env []uint16, log *events, round *attempt) (uint32
 func launch(c config.Config, std streams, job windows.Handle, env []uint16, round *attempt) (windows.Handle, *failure) {
 	exe, err := windows.UTF16PtrFromString(c.Executable)
 	if err != nil {
-		return 0, &failure{eventlog.Config, "解析 Executable", err}
+		return 0, &failure{eventlog.Config, "executable", err}
 	}
 	cmd := windows.ComposeCommandLine(append([]string{c.Executable}, c.Arguments...))
 	args, err := windows.UTF16PtrFromString(cmd)
 	if err != nil {
-		return 0, &failure{eventlog.Config, "解析 Arguments", err}
+		return 0, &failure{eventlog.Config, "arguments", err}
 	}
 	dir, err := windows.UTF16PtrFromString(c.Directory())
 	if err != nil {
-		return 0, &failure{eventlog.Config, "解析 WorkingDirectory", err}
+		return 0, &failure{eventlog.Config, "directory", err}
 	}
 
 	attrs, err := windows.NewProcThreadAttributeList(2)
@@ -144,7 +144,7 @@ func launch(c config.Config, std streams, job windows.Handle, env []uint16, roun
 	if err != nil {
 		windows.TerminateProcess(pi.Process, 1)
 		windows.CloseHandle(pi.Process)
-		return 0, &failure{eventlog.Job, "确认 Job 成员", err}
+		return 0, &failure{eventlog.Job, "verify-job", err}
 	}
 	if _, err := windows.ResumeThread(pi.Thread); err != nil {
 		windows.TerminateProcess(pi.Process, 1)

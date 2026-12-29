@@ -11,23 +11,25 @@ import (
 	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 )
 
 // Field order and normalization are part of the configV1 snapshot format.
 // Description and the logon trigger belong to the scheduler, not the process.
 var processFields = [...]struct {
-	key, label string
-	value      func(config.Config) any
+	key   string
+	label func(*i18n.Messages) string
+	value func(config.Config) any
 }{
-	{"executable", "目标程序", func(c config.Config) any { return pathKey(c.Executable) }},
-	{"arguments", "启动参数", func(c config.Config) any { return c.Arguments }},
-	{"working-directory", "工作目录", func(c config.Config) any { return pathKey(c.Directory()) }},
-	{"env", "环境变量", func(c config.Config) any { return envKey(c.Environment) }},
-	{"stdin", "标准输入", func(c config.Config) any { return streamKey(c.Stdin) }},
-	{"stdout", "标准输出", func(c config.Config) any { return streamKey(c.Stdout) }},
-	{"stderr", "标准错误", func(c config.Config) any { return streamKey(c.Stderr) }},
-	{"restart", "重启策略", func(c config.Config) any { return c.Policy() }},
-	{"restart-delay", "重启延迟", func(c config.Config) any { return c.Delay() }},
+	{"executable", func(m *i18n.Messages) string { return m.AppLabelExecutable }, func(c config.Config) any { return pathKey(c.Executable) }},
+	{"arguments", func(m *i18n.Messages) string { return m.AppLabelArguments }, func(c config.Config) any { return c.Arguments }},
+	{"working-directory", func(m *i18n.Messages) string { return m.AppLabelDirectory }, func(c config.Config) any { return pathKey(c.Directory()) }},
+	{"env", func(m *i18n.Messages) string { return m.AppLabelEnvironment }, func(c config.Config) any { return envKey(c.Environment) }},
+	{"stdin", func(m *i18n.Messages) string { return m.AppLabelStdin }, func(c config.Config) any { return streamKey(c.Stdin) }},
+	{"stdout", func(m *i18n.Messages) string { return m.AppLabelStdout }, func(c config.Config) any { return streamKey(c.Stdout) }},
+	{"stderr", func(m *i18n.Messages) string { return m.AppLabelStderr }, func(c config.Config) any { return streamKey(c.Stderr) }},
+	{"restart", func(m *i18n.Messages) string { return m.AppLabelRestart }, func(c config.Config) any { return c.Policy() }},
+	{"restart-delay", func(m *i18n.Messages) string { return m.AppLabelDelay }, func(c config.Config) any { return c.Delay() }},
 }
 
 func pathKey(path string) string {

@@ -35,7 +35,7 @@ func TestTaskEditorSnapshot(t *testing.T) {
 	}
 	saved.Arguments[0] = "mutated"
 	saved.Environment[0].Name = "mutated"
-	e.rules[2].action = "屏蔽"
+	e.rules[2].action = "unset"
 	if !e.dirty() || cfg.Arguments[0] != "" || cfg.Environment[0].Name != "MASK" {
 		t.Fatal("editing or saving changed the original snapshot")
 	}
@@ -43,7 +43,7 @@ func TestTaskEditorSnapshot(t *testing.T) {
 	if err != nil || modified.Environment[2] != (config.EnvVar{Name: "PATH", Unset: true}) {
 		t.Fatalf("mask retained a value or expand flag, err %v", err)
 	}
-	e.rules[2].action = "展开"
+	e.rules[2].action = "expand"
 	if e.dirty() {
 		t.Fatal("switching back should restore the existing rule")
 	}
@@ -83,7 +83,7 @@ func TestTaskEditorCreateAndValidate(t *testing.T) {
 		{"resetAfter", pageRestart, func(e *taskEditor) { e.draft.RestartResetAfter = "-1m" }},
 		{"stream", pageStreams, func(e *taskEditor) { e.draft.Stdout = "out*" }},
 		{"duplicate", pageEnvironment, func(e *taskEditor) {
-			e.rules = []*editorRule{{name: "Path", value: "private"}, {name: "PATH", action: "屏蔽"}}
+			e.rules = []*editorRule{{name: "Path", value: "private"}, {name: "PATH", action: "unset"}}
 		}},
 		{"nameEquals", pageEnvironment, func(e *taskEditor) { e.rules = []*editorRule{{name: "X=Y", value: "private"}} }},
 	} {

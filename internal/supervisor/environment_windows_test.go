@@ -90,7 +90,7 @@ func TestEnvironmentRetrySnapshot(t *testing.T) {
 
 func TestEnvironmentErrorRedacted(t *testing.T) {
 	var msg string
-	log := &events{write: func(_ uint32, text string) error { msg = text; return windows.ERROR_ACCESS_DENIED }}
+	log := &events{write: func(id uint32, text eventlog.Message) error { msg = text.Text(id); return windows.ERROR_ACCESS_DENIED }}
 	c := helper(t, t.TempDir(), "mark")
 	c.Environment = []config.EnvVar{{Name: "BACKRUN_TEST_BAD", Value: "sensitive\x00value"}}
 	code := run(c, log, nil, allowRetry)

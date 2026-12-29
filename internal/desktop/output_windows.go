@@ -2,12 +2,14 @@ package desktop
 
 import (
 	"cmp"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/logfile"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/egoist/mygo"
@@ -125,7 +127,7 @@ func (m *manager) openOutput(path string, op outputOp) {
 			return
 		}
 		if err := op(m.window.NativeHandle(), path); err != nil {
-			showError(m.window, "打开输出文件", err)
+			showError(m.window, "open-output", err)
 		}
 	})
 }
@@ -136,6 +138,7 @@ type outputMenu struct {
 }
 
 func (m *manager) outputRow(c *ui.Context, task scheduler.Task, key, label, path string) {
+	msg := i18n.Text()
 	t := c.Theme()
 	disabled := m.busy != "" || !logfile.Configured(path)
 	var editor outputApp
@@ -147,19 +150,19 @@ func (m *manager) outputRow(c *ui.Context, task scheduler.Task, key, label, path
 	row := ui.Row(c.Key(key+path)).FillWidth().Padding(3, 0).Gap(8)
 	state := ui.Local(row, "menu", func() outputMenu { return outputMenu{} })
 	row.Children(func() {
-		ui.Text(c, label).Width(82).Shrink(0).TextColor(t.TextMuted)
+		ui.Text(c, label).Width(labelWidth(c, 82)).Shrink(0).TextColor(t.TextMuted)
 		ui.Text(c, cmp.Or(path, "NUL")).Grow(1).Basis(0).MinWidth(0).Selectable()
 		ui.Row(c).Shrink(0).Gap(0).Disabled(disabled).Children(func() {
-			open := ui.Button(c, "").Label("打开"+label).MinWidth(66).Height(26).
+			open := ui.Button(c, "").Label(fmt.Sprintf(msg.GUIOpenStream, label)).MinWidth(66).Height(26).
 				Padding(0, 8).Radius(t.Radius, 0, 0, t.Radius)
 			if editor.Name != "" {
-				open.Tooltip("使用 " + editor.Name + " 打开")
+				open.Tooltip(fmt.Sprintf(msg.GUIOpenUsing, editor.Name))
 			}
 			open.Children(func() {
 				if editor.icon.button != nil {
 					ui.Image(c, editor.icon.button).Size(16, 16)
 				}
-				ui.Text(c, "打开").SingleLine()
+				ui.Text(c, msg.GUIOpen).SingleLine()
 			})
 			if open.Clicked() {
 				op := logfile.OpenDefault
@@ -176,7 +179,7 @@ func (m *manager) outputRow(c *ui.Context, task scheduler.Task, key, label, path
 				m.outputMenu(c, menu, path, state.apps)
 			}, ui.PopoverMenuButtonOptions{
 				Open: &state.open, At: ui.AnchorBottomEnd, Self: ui.AnchorTopEnd,
-			}).Label(label+"打开方式").Tooltip("打开方式").Size(26, 26).Padding(0).
+			}).Label(fmt.Sprintf(msg.GUIStreamOpenWith, label)).Tooltip(msg.GUIOpenWith).Size(26, 26).Padding(0).
 				BorderWidth(1, 1, 1, 0).Radius(0, t.Radius, t.Radius, 0)
 			if !state.open {
 				state.apps = nil
@@ -184,36 +187,37 @@ func (m *manager) outputRow(c *ui.Context, task scheduler.Task, key, label, path
 		})
 	})
 	if d := m.instances[task.Name]; m.restartPending(task) && slices.Contains(d.ChangedKeys, key) {
-		ui.Text(c, label+"路径待重启生效。此处显示已保存的路径，当前实例可能仍写入原文件。").
-			FillWidth().TextColor(t.Warning).FontSize(12).Padding(0, 0, 5, 90)
+		ui.Text(c, fmt.Sprintf(msg.GUIStreamPending, label)).
+			FillWidth().TextColor(t.Warning).FontSize(12).Padding(0, 0, 5, labelWidth(c, 82)+8)
 	}
 }
 
 func (m *manager) outputMenu(c *ui.Context, menu *ui.Menu, path string, apps *outputApps) {
+	msg := i18n.Text()
 	menu.MaxWidth(300)
 	switch {
 	case apps.loading:
-		menu.Item("正在查找应用…").Disabled(true)
+		menu.Item(msg.GUIFindingApps).Disabled(true)
 	case apps.err != nil:
-		menu.Item("无法读取推荐应用").Disabled(true).Tooltip(apps.err.Error())
+		menu.Item(msg.GUIAppsFailed).Disabled(true).Tooltip(apps.err.Error())
 	}
 	for i, app := range apps.list {
 		if menu.Item(app.Name).ID("app:" + strconv.Itoa(i)).Icon(app.icon.menu).Tooltip(app.Name).Chosen() {
 			m.outputs.open(path, app.Open)
 		}
 	}
-	if menu.Item("选择其他应用…").ID("choose").Chosen() {
+	if menu.Item(msg.GUIChooseApp).ID("choose").Chosen() {
 		m.outputs.open(path, logfile.Choose)
 	}
 	menu.Separator()
-	if menu.Item("打开所在文件夹").ID("reveal").Chosen() {
+	if menu.Item(msg.GUIReveal).ID("reveal").Chosen() {
 		m.outputs.open(path, logfile.Reveal)
 	}
-	if menu.Item("复制文件路径").ID("copy").Chosen() {
+	if menu.Item(msg.GUICopyPath).ID("copy").Chosen() {
 		c.WriteClipboardThen(path, func(err error) {
-			m.message = "已复制文件路径"
+			m.message = msg.GUIPathCopied
 			if err != nil {
-				m.message = "复制文件路径失败：" + err.Error()
+				m.message = fmt.Sprintf(msg.GUICopyFailed, err)
 			}
 		})
 	}

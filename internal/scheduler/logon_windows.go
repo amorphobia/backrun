@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/amorphobia/backrun/internal/i18n"
 )
 
 // Accept equivalent day/time forms from the scheduler and the MMC editor.
@@ -17,7 +19,7 @@ func parseLogonDelay(raw string) (time.Duration, error) {
 	if raw == "" {
 		return 0, nil
 	}
-	badDelay := errors.New("登录触发器延迟无法表示为非负整秒时长")
+	badDelay := errors.New(i18n.Text().AppTriggerDelay)
 	parts := logonDuration.FindStringSubmatch(raw)
 	if parts == nil || raw == "P" || strings.HasSuffix(raw, "T") {
 		return 0, badDelay

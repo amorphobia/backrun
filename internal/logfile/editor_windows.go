@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/winargs"
 	"golang.org/x/sys/windows"
 )
@@ -30,7 +31,7 @@ func Select(c config.Config, stream string) (string, string, error) {
 		case Configured(c.Stderr):
 			stream = "stderr"
 		default:
-			return "", "", errors.New("任务未配置标准输出或标准错误文件")
+			return "", "", errors.New(i18n.Text().AppLogUnconfigured)
 		}
 	}
 	var path string
@@ -40,27 +41,27 @@ func Select(c config.Config, stream string) (string, string, error) {
 	case "stderr":
 		path = c.Stderr
 	default:
-		return "", "", errors.New("未知输出流")
+		return "", "", errors.New(i18n.Text().AppLogUnknown)
 	}
 	if !Configured(path) {
-		return "", "", fmt.Errorf("任务未配置 %s 文件", stream)
+		return "", "", fmt.Errorf(i18n.Text().AppLogStreamMissing, stream)
 	}
 	return path, stream, nil
 }
 
 func checkFile(path string) error {
 	if !Configured(path) || !filepath.IsAbs(path) || config.IsSpecialPath(path) {
-		return errors.New("请选择普通日志文件，不支持设备或管道")
+		return errors.New(i18n.Text().AppLogFileRequired)
 	}
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("日志文件不存在，请检查路径或确认程序已写入日志：%s", path)
+		return fmt.Errorf(i18n.Text().AppLogMissing, path)
 	}
 	if err != nil {
-		return fmt.Errorf("检查日志文件: %w", err)
+		return fmt.Errorf(i18n.Text().AppCheckLog, err)
 	}
 	if !info.Mode().IsRegular() {
-		return fmt.Errorf("日志路径不是普通文件：%s", path)
+		return fmt.Errorf(i18n.Text().AppLogNotRegular, path)
 	}
 	return nil
 }
@@ -92,11 +93,11 @@ func OpenCLI(path string, gui bool) error {
 	}
 	cmd, err := editorCommand(editor, path)
 	if err != nil {
-		return fmt.Errorf("解析编辑器命令，请检查 EDITOR: %w", err)
+		return fmt.Errorf(i18n.Text().AppEditorParse, err)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("运行编辑器: %w", err)
+		return fmt.Errorf(i18n.Text().AppEditorRun, err)
 	}
 	return nil
 }
@@ -113,7 +114,7 @@ func editorCommand(editor, path string) (*exec.Cmd, error) {
 		}
 	}
 	if len(args) == 0 || args[0] == "" {
-		return nil, errors.New("编辑器路径为空")
+		return nil, errors.New(i18n.Text().AppEditorPath)
 	}
 	exe, err := exec.LookPath(args[0])
 	if err != nil {
@@ -147,7 +148,7 @@ func batchEditor(exe string, args []string) (*exec.Cmd, error) {
 	line.WriteString(`cmd.exe /d /v:off /s /c "`)
 	for i, arg := range append([]string{exe}, args...) {
 		if strings.ContainsAny(arg, "\"\r\n") {
-			return nil, errors.New("批处理编辑器的参数不能包含双引号或换行")
+			return nil, errors.New(i18n.Text().AppEditorBatch)
 		}
 		if i > 0 {
 			line.WriteByte(' ')

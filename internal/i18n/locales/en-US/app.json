@@ -1,0 +1,5 @@
+{
+  "LanguageMissing": "--lang requires a language, for example en-US or zh-CN",
+  "LanguageRepeated": "Specify --lang only once",
+  "LanguageUnsupported": "Unsupported language %q. Use en-US or zh-CN"
+}

@@ -300,7 +300,7 @@ func TestHelpInvalidTopic(t *testing.T) {
 }
 
 func TestOptionAliases(t *testing.T) {
-	for _, c := range commands {
+	for _, c := range commands() {
 		seen := map[string]bool{}
 		for _, opt := range c.flags() {
 			if len(opt.short) != 2 || opt.short[0] != '-' || !strings.HasPrefix(opt.long, "--") || len(opt.long) < 3 || seen[opt.long] || seen[opt.short] {
@@ -308,25 +308,25 @@ func TestOptionAliases(t *testing.T) {
 			}
 			seen[opt.long], seen[opt.short] = true, true
 			var tail []string
-			if slices.Contains([]string{"info", "status", "check", "repair", "log", "stop", "restart"}, c.name) && opt != helpOption && opt.long != "--all" {
+			if slices.Contains([]string{"info", "status", "check", "repair", "log", "stop", "restart"}, c.name) && opt.long != helpOption.long && opt.long != "--all" {
 				tail = []string{"demo"}
 			}
 			if c.name == "events" && opt.long == "--limit" {
 				tail = []string{"3"}
 			}
-			if c.name == "export" && opt != helpOption {
+			if c.name == "export" && opt.long != helpOption.long {
 				tail = []string{"demo", "task.xml"}
 			}
-			if c.name == "copy" && opt != helpOption {
+			if c.name == "copy" && opt.long != helpOption.long {
 				tail = []string{"demo", "other"}
 			}
-			if c.name == "import" && opt != helpOption {
+			if c.name == "import" && opt.long != helpOption.long {
 				if opt.long == "--name" {
 					tail = append(tail, "copy")
 				}
 				tail = append(tail, "task.xml")
 			}
-			if c.name == "add" && opt != helpOption {
+			if c.name == "add" && opt.long != helpOption.long {
 				switch opt.metavar {
 				case "NAME=VALUE":
 					tail = append(tail, "MODE=prod")

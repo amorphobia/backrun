@@ -79,7 +79,10 @@ func TestSupervisorChild(t *testing.T) {
 		os.WriteFile("done", []byte("1"), 0600)
 	case "supervise":
 		c := helper(t, ".", "handoff", "10s")
-		log := &events{write: func(_ uint32, msg string) error { _, err := fmt.Fprintln(os.Stderr, msg); return err }}
+		log := &events{write: func(id uint32, msg eventlog.Message) error {
+			_, err := fmt.Fprintln(os.Stderr, msg.Text(id))
+			return err
+		}}
 		os.Exit(int(run(c, log, nil, allowRetry)))
 	case "retry":
 		if len(args) > 0 && args[0] == "environment" {
@@ -101,7 +104,7 @@ func TestSupervisorChild(t *testing.T) {
 }
 
 func discardEvents() *events {
-	return &events{write: func(uint32, string) error { return windows.ERROR_ACCESS_DENIED }}
+	return &events{write: func(uint32, eventlog.Message) error { return windows.ERROR_ACCESS_DENIED }}
 }
 
 func allowRetry(windows.Handle) (func(), error) { return nil, nil }
@@ -306,7 +309,8 @@ func TestRetryLimit(t *testing.T) {
 			c.Restart, c.RestartDelay, c.RestartLimit = tc.policy, "10ms", "1"
 			c.RestartResetAfter = "1h"
 			var retries, released, exhausted int
-			log := &events{write: func(id uint32, msg string) error {
+			log := &events{write: func(id uint32, m eventlog.Message) error {
+				msg := m.Text(id)
 				switch id {
 				case eventlog.Restart:
 					if !strings.Contains(msg, "10ms") || !strings.Contains(msg, "已连续重启 0 次") {
@@ -364,17 +368,18 @@ func TestStartupFailuresDoNotRetry(t *testing.T) {
 
 func TestEvents(t *testing.T) {
 	var messages []string
-	log := &events{name: "测试", write: func(id uint32, msg string) error {
+	log := &events{name: "测试", write: func(id uint32, m eventlog.Message) error {
+		msg := m.Text(id)
 		messages = append(messages, msg)
 		return windows.ERROR_ACCESS_DENIED
 	}}
-	f := &failure{eventlog.Config, "读取配置", fmt.Errorf("secret: %w", windows.ERROR_FILE_NOT_FOUND)}
+	f := &failure{eventlog.Config, "config", fmt.Errorf("secret: %w", windows.ERROR_FILE_NOT_FOUND)}
 	for range 2 {
 		if got := log.fail(f); got != failureBase|eventlog.Config {
 			t.Fatalf("log error replaced original failure %#x", got)
 		}
 	}
-	if len(messages) != 1 || strings.Contains(messages[0], "secret") || !strings.Contains(messages[0], "[测试] 读取配置 失败，Win32 2") {
+	if len(messages) != 1 || strings.Contains(messages[0], "secret") || !strings.Contains(messages[0], "[测试] 读取或校验任务配置 失败，Win32 2") {
 		t.Fatalf("unexpected events %q", messages)
 	}
 }
@@ -401,7 +406,8 @@ func TestLifecycleEvents(t *testing.T) {
 				c.Executable = filepath.Join(dir, "missing.exe")
 			}
 			var got []uint32
-			log := &events{name: "测试", write: func(id uint32, msg string) error {
+			log := &events{name: "测试", write: func(id uint32, m eventlog.Message) error {
+				msg := m.Text(id)
 				got = append(got, id)
 				if !strings.HasPrefix(msg, "[测试] ") || strings.Contains(msg, "private-") ||
 					strings.Contains(msg, dir) || strings.Contains(msg, c.Executable) {

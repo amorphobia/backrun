@@ -1,10 +1,12 @@
 package desktop
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/logfile"
 	"github.com/amorphobia/backrun/internal/scheduler"
@@ -23,6 +25,7 @@ type editDialog struct {
 }
 
 func (m *manager) openEditor(action, title string, original scheduler.Task, form *taskEditor) {
+	msg := i18n.Text()
 	d := &editDialog{parent: m, action: action, original: original, form: form}
 	m.editing = true
 	opts := mygo.WindowOptions{
@@ -34,7 +37,7 @@ func (m *manager) openEditor(action, title string, original scheduler.Task, form
 	}
 	d.window = mygo.NewWindow(opts)
 	d.window.OnClose(func(e *mygo.CloseEvent) {
-		if d.saving || (d.dirty() && !confirm(d.window, "放弃未保存的更改？", "关闭后将丢失此窗口中的修改。", "放弃更改")) {
+		if d.saving || (d.dirty() && !confirm(d.window, msg.GUIDiscardTitle, msg.GUIDiscardHint, msg.GUIDiscard)) {
 			e.PreventDefault()
 		}
 	})
@@ -57,6 +60,7 @@ func (d *editDialog) view(c *ui.Context) {
 }
 
 func (d *editDialog) content(c *ui.Context) {
+	msg := i18n.Text()
 	t := c.Theme()
 	ui.Column(c).Fill().Padding(12, 14, 0, 14).Disabled(d.saving).Children(func() {
 		ui.Column(c).Grow(1).FillWidth().Background(paper(c)).Radius(t.Radius).Children(func() {
@@ -65,23 +69,23 @@ func (d *editDialog) content(c *ui.Context) {
 				return
 			}
 			ui.Scroll(c).Fill().Padding(16).Gap(10).Children(func() {
-				editorField(c, "当前名称", func() {
+				editorField(c, msg.GUICurrentName, func() {
 					ui.Text(c, d.original.Name).Grow(1).SingleLine().Tooltip(d.original.Name)
 				})
-				editorField(c, "新名称", func() {
-					ui.TextInput(c, &d.newName).Label("新名称").AutoFocus().Grow(1)
+				editorField(c, msg.GUINewName, func() {
+					ui.TextInput(c, &d.newName).Label(msg.GUINewName).AutoFocus().Grow(1)
 				})
-				editorHint(c, "重命名前的事件记录仍需按原任务名称查询。")
+				editorHint(c, msg.GUIRenameEvents)
 			})
 		})
 		ui.Row(c).FillWidth().Padding(12, 0).Gap(8).Shrink(0).Children(func() {
 			label, hint, disabled := d.footer()
 			if d.saving {
-				hint = "正在保存…"
+				hint = msg.GUISaving
 			}
 			ui.Text(c, hint).Grow(1).TextColor(t.TextMuted).FontSize(12)
 			save := ui.PrimaryButton(c, label).Width(78).Height(30).Disabled(disabled).Clicked()
-			cancel := ui.Button(c, "取消").Width(78).Height(30).Clicked()
+			cancel := ui.Button(c, msg.GUICancel).Width(78).Height(30).Clicked()
 			if d.saving {
 				return
 			}
@@ -96,50 +100,52 @@ func (d *editDialog) content(c *ui.Context) {
 }
 
 func (d *editDialog) footer() (label, hint string, disabled bool) {
+	msg := i18n.Text()
 	switch d.action {
 	case "copy", "rename":
-		label, name := "重命名", d.newName
+		label, name := msg.GUIRename, d.newName
 		if d.action == "copy" {
-			label, name = "复制", d.form.name
+			label, name = msg.GUICopy, d.form.name
 			switch {
 			case name == "" && d.form.page != pageBasic:
-				hint = "请在“基本设置”中填写新任务名称"
+				hint = msg.GUINewNameHint
 			case logfile.Configured(d.original.Config.Stdout) || logfile.Configured(d.original.Config.Stderr):
-				hint = "副本默认共用原任务的日志文件，可在“标准流”中修改。"
+				hint = msg.GUICopyStreams
 			}
 		}
 		if name != "" && config.ValidateNewName(d.original.Name, name) != nil {
 			if strings.EqualFold(name, d.original.Name) {
-				return label, "请使用不同名称，不能只改大小写", true
+				return label, msg.GUISameName, true
 			}
-			return label, "请检查新名称的长度、字符和首尾空白", true
+			return label, msg.GUIInvalidName, true
 		}
 		return label, hint, name == ""
 	case "edit":
 		if d.original.Active() {
-			return "保存", "当前进程继续运行，进程配置下次启动时生效", false
+			return msg.GUISave, msg.GUISaveActive, false
 		}
-		return "保存", "进程配置下次启动时生效", false
+		return msg.GUISave, msg.GUISaveInactive, false
 	default:
-		return "保存", "保存后可手动启动任务", false
+		return msg.GUISave, msg.GUISaveNew, false
 	}
 }
 
 func (d *editDialog) savedMessage(name string, cfg config.Config) string {
+	msg := i18n.Text()
 	switch d.action {
 	case "copy":
-		return "已复制为“" + name + "”"
+		return fmt.Sprintf(msg.GUICopied, name)
 	case "rename":
-		return "已将“" + d.original.Name + "”重命名为“" + name + "”"
+		return fmt.Sprintf(msg.GUIRenamed, d.original.Name, name)
 	}
 	// Older supervisors cannot report whether the saved settings match.
 	// Only advise on the edit we just made, without inferring a live diff.
 	live := d.parent.instances[name]
 	if d.original.Active() && (live == nil || live.ConfigState == instance.ConfigUnknown) &&
 		len(instance.ChangedKeys(d.original.Config, cfg)) > 0 {
-		return "已保存，重启“" + name + "”可应用本次修改"
+		return fmt.Sprintf(msg.GUISavedPending, name)
 	}
-	return "已保存“" + name + "”"
+	return fmt.Sprintf(msg.GUISaved, name)
 }
 
 func (d *editDialog) result() (string, config.Config, error) {
@@ -161,7 +167,7 @@ func (d *editDialog) save() {
 	}
 	name, cfg, err := d.result()
 	if err != nil {
-		showError(d.window, "校验任务配置", err)
+		showError(d.window, "validate", err)
 		return
 	}
 	source := d.original.Name
@@ -190,7 +196,7 @@ func (d *editDialog) save() {
 				return
 			}
 			if err != nil {
-				showError(d.window, "保存任务配置", err)
+				showError(d.window, "save", err)
 				if d.action == "rename" {
 					// A failed rollback may leave both names registered.
 					d.parent.refresh("")

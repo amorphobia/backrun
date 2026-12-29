@@ -2,6 +2,15 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-29 0.19 双语界面和事件日志
+
+- 在 `6ad7780` 基础上执行 `go generate .` 并构建独立的 `0.19.0` 测试版。EXE 为 13,218,816 字节，SHA-256 为 `0d349e360d01a73d3713063e2f322e961fd7c44e4912c7b5c416995b9f9ed21a`。未替换 `dist\backrun.exe`，未对既有任务执行启停。
+- 全量 Go 测试、`go test -race -count=1 ./...`、`go vet ./...` 及 `go vet ./assets/generate.go` 通过。双语目录各有 780 条消息。生成器测试覆盖缺失和重复键、无效 JSON、占位符不一致及生成的字段过期。语言测试覆盖偏好列表、别名、无匹配项和环境变量回退。
+- [T02](scripts/Test-Terminal.ps1) 分别使用中英文输出验证 Windows PowerShell、pwsh 和 CMD，检查 Windows 文件版本和全局及 22 个命令的帮助。覆盖 `en`、`zh`、`zh-Hans`、优先级和无效语言选项。
+- 在 Windows 11 普通账户下，[T03、T10、T14、T16、T18、T20、T21、T22、T23、T24、T25、T26、T27、T29、T30](integration/Test-Windows.ps1) 通过。T10 核对 Windows 事件 104 中的两条原始字符串、文件占用错误码和双语消息。T21 检查程序事件及其参数，未发现测试用的敏感值。
+- T30 在同一任务中使用含 `] ` 的名称和含 `--lang` 的目标参数。切换语言后，`info`、`status` 的 JSON 及导出 XML 保持一致。查询同一批事件时，任务名、事件 ID、时间与级别一致，正文根据语言变化。核对事件 202 的英文原文、退出码、重启次数和延迟。旧格式及损坏数据的回退通过单元测试。
+- MyGo 离线测试覆盖两种界面样式、最小窗口与 125% 字号，验证英文按钮的显示、环境变量值的隐藏和显示、编辑器选项及保存的配置。没有更改 Windows 的语言设置，未在 Windows Server 2022 上实测。
+
 ## 2026-12-29 0.18 停止方式和超时
 
 - 在 `bc467cb` 基础上执行 `go generate .` 并构建到独立目录。CLI 和 Windows 版本资源均为 `0.18.0`，EXE 为 12,921,344 字节，SHA-256 为 `8c392c7c9d7bf6579ffb82ab12f31e4930503ace15e505e8a7324a0b93c0d01e`。未替换原有 EXE，未对既有任务执行启停。

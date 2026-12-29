@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/amorphobia/backrun/internal/i18n"
 	"golang.org/x/sys/windows"
 )
 
@@ -20,7 +21,7 @@ func Format(args []string) string {
 
 func Parse(line string) ([]string, error) {
 	if strings.ContainsAny(line, "\r\n") {
-		return nil, errors.New("参数含有换行，请使用逐项编辑或多行导入")
+		return nil, errors.New(i18n.Text().AppArgsBreak)
 	}
 	// CommandLineToArgvW accepts an unfinished quotation. Don't let an
 	// unmatched quote silently absorb the remaining arguments during editing.
@@ -32,11 +33,11 @@ func Parse(line string) ([]string, error) {
 		escaped = r == '\\' && !escaped
 	}
 	if quoted {
-		return nil, errors.New("启动参数中的双引号尚未闭合")
+		return nil, errors.New(i18n.Text().AppArgsQuote)
 	}
 	argv, err := windows.DecomposeCommandLine("app.exe " + line)
 	if err != nil {
-		return nil, errors.New("启动参数无法解析，请检查是否包含空字符")
+		return nil, errors.New(i18n.Text().AppArgsParse)
 	}
 	return argv[1:], nil
 }

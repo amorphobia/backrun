@@ -15,12 +15,12 @@ func TestLogonDelayInput(t *testing.T) {
 		delay      time.Duration
 		text, unit string
 	}{
-		{0, "0", "秒"},
-		{30 * time.Second, "30", "秒"},
-		{90 * time.Second, "90", "秒"},
-		{90 * time.Minute, "90", "分钟"},
-		{2 * time.Hour, "2", "小时"},
-		{time.Hour + time.Second, "3601", "秒"},
+		{0, "0", "s"},
+		{30 * time.Second, "30", "s"},
+		{90 * time.Second, "90", "s"},
+		{90 * time.Minute, "90", "m"},
+		{2 * time.Hour, "2", "h"},
+		{time.Hour + time.Second, "3601", "s"},
 	} {
 		got := newLogonDelayInput(tc.delay)
 		if v, err := got.duration(); err != nil || v != tc.delay || got.amount != tc.text || got.unit != tc.unit {

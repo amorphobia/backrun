@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/winargs"
 	"github.com/egoist/mygo/ui"
 )
@@ -34,7 +35,7 @@ const (
 
 func (p *argumentImport) preview() ([]string, error) {
 	if p.text == "" {
-		return nil, errors.New("请先输入要导入的内容")
+		return nil, errors.New(i18n.Text().GUIArgumentsEmpty)
 	}
 	if p.mode == importSingle {
 		return []string{p.text}, nil
@@ -70,7 +71,7 @@ func (e *argumentEditor) set(args []string, individual bool) {
 
 func (e *argumentEditor) values() ([]string, error) {
 	if e.pending != nil {
-		return nil, errors.New("请先确认或取消启动参数的多行导入")
+		return nil, errors.New(i18n.Text().GUIArgumentsPending)
 	}
 	if e.items == nil {
 		return winargs.Parse(e.line)
@@ -96,6 +97,7 @@ func (e *argumentEditor) paste(s string) bool {
 }
 
 func (e *argumentEditor) view(c *ui.Context) {
+	msg := i18n.Text()
 	ui.Column(c).FillWidth().Gap(6).Children(func() {
 		if e.pending != nil {
 			e.importView(c)
@@ -104,22 +106,22 @@ func (e *argumentEditor) view(c *ui.Context) {
 		args, err := e.values()
 		multiline := slices.ContainsFunc(args, hasBreak)
 		ui.Row(c).FillWidth().Gap(6).Children(func() {
-			ui.Text(c, "启动参数")
+			ui.Text(c, msg.GUIArguments)
 			ui.Spacer(c)
-			if ui.Button(c, "多行导入…").Clicked() {
+			if ui.Button(c, msg.GUIMultiline).Clicked() {
 				e.pending = &argumentImport{}
 			}
-			label := "逐项编辑"
+			label := msg.GUIEditItems
 			if e.items != nil {
-				label = "单行输入"
+				label = msg.GUISingleLine
 			}
 			if ui.Button(c, label).Disabled(err != nil || multiline).Clicked() {
 				e.set(args, e.items == nil)
 			}
 		})
 		if e.items == nil {
-			ui.TextInput(c.Key("command"), &e.line).Label("启动参数命令行").FillWidth().
-				Placeholder("输入目标程序的参数").Invalid(err != nil).OnPaste(e.paste)
+			ui.TextInput(c.Key("command"), &e.line).Label(msg.GUICommandLine).FillWidth().
+				Placeholder(msg.GUIArgumentsHint).Invalid(err != nil).OnPaste(e.paste)
 		} else {
 			e.listView(c, multiline)
 		}
@@ -155,19 +157,20 @@ func literalArea(c *ui.Context, text *string) ui.Element {
 }
 
 func (e *argumentEditor) listView(c *ui.Context, multiline bool) {
+	msg := i18n.Text()
 	var change func()
 	for i, item := range e.items {
 		ui.Row(c.Key(item)).FillWidth().Gap(5).Children(func() {
 			ui.Text(c, strconv.Itoa(i+1)).MinWidth(20).TextColor(c.Theme().TextMuted)
 			literalArea(c, item).Grow(1).MinWidth(0).MinHeight(28).Lines(1, 4).
-				Label(fmt.Sprintf("第 %d 个参数", i+1)).Placeholder("空字符串")
-			if ui.Button(c, "上移").Disabled(i == 0).Clicked() {
+				Label(fmt.Sprintf(msg.GUIArgumentLabel, i+1)).Placeholder(msg.GUIEmptyString)
+			if ui.Button(c, msg.GUIMoveUp).Disabled(i == 0).Clicked() {
 				change = func() { e.items[i-1], e.items[i] = item, e.items[i-1] }
 			}
-			if ui.Button(c, "下移").Disabled(i == len(e.items)-1).Clicked() {
+			if ui.Button(c, msg.GUIMoveDown).Disabled(i == len(e.items)-1).Clicked() {
 				change = func() { e.items[i+1], e.items[i] = item, e.items[i+1] }
 			}
-			if ui.Button(c, "删除").Clicked() {
+			if ui.Button(c, msg.GUIDelete).Clicked() {
 				change = func() { e.items = slices.Delete(e.items, i, i+1) }
 			}
 		})
@@ -176,39 +179,47 @@ func (e *argumentEditor) listView(c *ui.Context, multiline bool) {
 		change()
 	}
 	ui.Row(c).FillWidth().Gap(8).Children(func() {
-		if ui.Button(c, "添加参数").Clicked() {
+		if ui.Button(c, msg.GUIAddArgument).Clicked() {
 			e.items = append(e.items, new(string))
 		}
-		hint := "每项按原文传入，清空内容会保留一个空参数。"
+		hint := msg.GUIArgumentHint
 		if multiline {
-			hint = "已保留参数内的换行。移除换行后可切回单行输入。"
+			hint = msg.GUIArgumentBreaks
 		}
 		ui.Text(c, hint).Grow(1).MinWidth(0).FontSize(12).TextColor(c.Theme().TextMuted)
 	})
 }
 
 func (e *argumentEditor) importView(c *ui.Context) {
+	msg := i18n.Text()
 	p := e.pending
-	ui.Text(c, "启动参数 · 多行导入")
-	literalArea(c.Key(p), &p.text).Label("要导入的内容").Lines(2, 6).FillWidth()
+	ui.Text(c, msg.GUIMultilineTitle)
+	literalArea(c.Key(p), &p.text).Label(msg.GUIImportText).Lines(2, 6).FillWidth()
 	ui.RadioGroup(c, func() {
-		ui.Radio(c, &p.mode, importCommand, "换行转空格后解析")
-		ui.Radio(c, &p.mode, importLines, "每行原样作为一项")
-		ui.Radio(c, &p.mode, importSingle, "整体作为一项")
-	}).Row().Wrap().FillWidth().Gap(12).Label("多行导入方式")
+		ui.Radio(c, &p.mode, importCommand, msg.GUIParseLines)
+		ui.Radio(c, &p.mode, importLines, msg.GUIOnePerLine)
+		ui.Radio(c, &p.mode, importSingle, msg.GUISingleArgument)
+	}).Row().Wrap().FillWidth().Gap(12).Label(msg.GUIImportMode)
 	args, err := p.preview()
 	argumentPreview(c, args, err)
 	ui.Row(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, "确认后替换当前全部参数").FontSize(12).TextColor(c.Theme().TextMuted)
+		ui.Text(c, msg.GUIReplaceHint).FontSize(12).TextColor(c.Theme().TextMuted)
 		ui.Spacer(c)
-		if ui.PrimaryButton(c, "替换全部").Disabled(err != nil).Clicked() {
+		if ui.PrimaryButton(c, msg.GUIReplaceAll).Disabled(err != nil).Clicked() {
 			e.set(args, e.items != nil)
 			e.pending = nil
 		}
-		if ui.Button(c, "取消导入").Clicked() {
+		if ui.Button(c, msg.GUICancelImport).Clicked() {
 			e.pending = nil
 		}
 	})
+}
+
+func argumentCount(n int) string {
+	if n == 1 {
+		return i18n.Text().GUIOneArgument
+	}
+	return fmt.Sprintf(i18n.Text().GUIArgumentCount, n)
 }
 
 func argumentPreview(c *ui.Context, args []string, err error) {
@@ -218,7 +229,7 @@ func argumentPreview(c *ui.Context, args []string, err error) {
 		return
 	}
 	ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
-		ui.Text(c, fmt.Sprintf("%d 个参数", len(args))).TextColor(t.TextMuted).FontSize(12)
+		ui.Text(c, argumentCount(len(args))).TextColor(t.TextMuted).FontSize(12)
 		for i, s := range args {
 			ui.Text(c, fmt.Sprintf("%d  %s", i+1, visibleArgument(s))).
 				FontSize(12).Padding(3, 7).Background(t.Surface).Border(1, t.Border).
@@ -234,7 +245,7 @@ var (
 
 func visibleArgument(s string) string {
 	if s == "" {
-		return "（空字符串）"
+		return i18n.Text().GUIEmptyPreview
 	}
 	start := len(s) - len(strings.TrimLeft(s, " "))
 	end := start + len(strings.TrimRight(s[start:], " "))

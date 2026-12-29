@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"unsafe"
 
+	"github.com/amorphobia/backrun/internal/i18n"
 	"golang.org/x/sys/windows"
 )
 
@@ -70,7 +71,7 @@ func handlers(ext string, visit func(Application, *shellObject) bool) error {
 	const recommended = 1
 	var enum *shellObject
 	hr, _, _ := enumHandlers.Call(uintptr(unsafe.Pointer(typ)), recommended, uintptr(unsafe.Pointer(&enum)))
-	if err := result("查询打开方式", hr); err != nil {
+	if err := result(i18n.Text().AppQueryApps, hr); err != nil {
 		return err
 	}
 	if enum == nil {
@@ -82,7 +83,7 @@ func handlers(ext string, visit func(Application, *shellObject) bool) error {
 		var count uint32
 		// IEnumAssocHandlers::Next
 		hr, _, _ = syscall.SyscallN(enum.vtable[3], uintptr(unsafe.Pointer(enum)), 1, uintptr(unsafe.Pointer(&h)), uintptr(unsafe.Pointer(&count)))
-		if err := result("读取打开方式", hr); err != nil {
+		if err := result(i18n.Text().AppReadApps, hr); err != nil {
 			return err
 		}
 		if count == 0 || h == nil {
@@ -131,7 +132,7 @@ func (a Application) Open(owner uintptr, path string) error {
 		return a.openDefault(owner, path)
 	}
 	return withShell(func() error {
-		openErr := fmt.Errorf("打开方式已变化，请重新选择应用：%s", a.Name)
+		openErr := fmt.Errorf(i18n.Text().AppAppsChanged, a.Name)
 		err := handlers(a.extension, func(current Application, h *shellObject) bool {
 			if !strings.EqualFold(current.id, a.id) {
 				return false
@@ -155,17 +156,17 @@ func invoke(h *shellObject, path string) error {
 	}
 	var item, data *shellObject
 	hr, _, _ := createItem.Call(uintptr(unsafe.Pointer(file)), 0, uintptr(unsafe.Pointer(&iidShellItem)), uintptr(unsafe.Pointer(&item)))
-	if err := result("定位日志文件", hr); err != nil {
+	if err := result(i18n.Text().AppLocateLog, hr); err != nil {
 		return err
 	}
 	defer item.release()
 	// IShellItem::BindToHandler(BHID_DataObject, IID_IDataObject)
 	hr, _, _ = syscall.SyscallN(item.vtable[3], uintptr(unsafe.Pointer(item)), 0, uintptr(unsafe.Pointer(&bhidDataObject)), uintptr(unsafe.Pointer(&iidDataObject)), uintptr(unsafe.Pointer(&data)))
-	if err := result("准备打开文件", hr); err != nil {
+	if err := result(i18n.Text().AppPrepareOpen, hr); err != nil {
 		return err
 	}
 	defer data.release()
 	// IAssocHandler::Invoke
 	hr, _, _ = syscall.SyscallN(h.vtable[8], uintptr(unsafe.Pointer(h)), uintptr(unsafe.Pointer(data)))
-	return result("使用所选应用打开日志", hr)
+	return result(i18n.Text().AppOpenSelected, hr)
 }

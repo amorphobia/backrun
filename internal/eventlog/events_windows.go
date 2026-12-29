@@ -3,11 +3,9 @@
 package eventlog
 
 import (
-	"errors"
-	"fmt"
-	"syscall"
 	"time"
 
+	"github.com/amorphobia/backrun/internal/i18n"
 	"golang.org/x/sys/windows"
 )
 
@@ -54,13 +52,13 @@ type Entry struct {
 func (e Entry) LevelText() string {
 	switch e.Level {
 	case "error":
-		return "错误"
+		return i18n.Text().EventLevelError
 	case "warning":
-		return "警告"
+		return i18n.Text().EventLevelWarning
 	case "info":
-		return "信息"
+		return i18n.Text().EventLevelInfo
 	default:
-		return "未知"
+		return i18n.Text().EventLevelUnknown
 	}
 }
 
@@ -77,23 +75,17 @@ func eventType(id uint32) uint16 {
 	}
 }
 
-// FailureText takes a fixed operation label. Wrapped errors can include
-// arguments, environment variables, paths or raw XML. Keep only numeric codes.
-func FailureText(operation string, err error) string {
-	var com interface{ HRESULT() uint32 }
-	var errno syscall.Errno
-	switch {
-	case errors.As(err, &com):
-		return fmt.Sprintf("%s失败，HRESULT 0x%08X", operation, com.HRESULT())
-	case errors.As(err, &errno):
-		return fmt.Sprintf("%s失败，Win32 %d", operation, errno)
-	default:
-		return operation + "失败"
+func Write(id uint32, message Message) error {
+	text, data, err := message.insertions(id)
+	if err != nil {
+		return err
 	}
-}
-
-func Write(id uint32, text string) error {
-	message, err := windows.UTF16PtrFromString(text)
+	var insertions [2]*uint16
+	insertions[0], err = windows.UTF16PtrFromString(text)
+	if err != nil {
+		return err
+	}
+	insertions[1], err = windows.UTF16PtrFromString(data)
 	if err != nil {
 		return err
 	}
@@ -102,5 +94,5 @@ func Write(id uint32, text string) error {
 		return err
 	}
 	defer windows.DeregisterEventSource(h)
-	return windows.ReportEvent(h, eventType(id), 0, id, 0, 1, 0, &message, nil)
+	return windows.ReportEvent(h, eventType(id), 0, id, 0, 2, 0, &insertions[0], nil)
 }

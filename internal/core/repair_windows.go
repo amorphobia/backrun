@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/scheduler"
 )
 
@@ -16,7 +17,7 @@ type RepairResult struct {
 // Repair can scan for broken paths or explicitly rebind one stopped task.
 func (s *Service) Repair(name string, dryRun, rebind bool) ([]RepairResult, []error, error) {
 	if rebind && name == "" {
-		return nil, nil, errors.New("重新绑定必须指定单个任务名")
+		return nil, nil, errors.New(i18n.Text().AppRebindOne)
 	}
 	exe, err := os.Executable()
 	if err != nil {
@@ -63,7 +64,7 @@ func repair(t scheduler.Task, exe string, self os.FileInfo, rebind bool, update 
 		return "", err
 	}
 	if update == nil {
-		return fmt.Sprintf("预览（未写入）  注册路径 %s  当前 EXE %s  操作 %s", t.Command, exe, action), nil
+		return fmt.Sprintf(i18n.Text().AppRepairPreview, t.Command, exe, action), nil
 	}
 	if !change {
 		if t.Command != exe {
@@ -76,7 +77,7 @@ func repair(t scheduler.Task, exe string, self os.FileInfo, rebind bool, update 
 	if err := update(t, next); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("已%s %s → %s", action, t.Command, exe), nil
+	return fmt.Sprintf(i18n.Text().AppRepairDone, action, t.Command, exe), nil
 }
 
 func repairAction(t scheduler.Task, exe string, self os.FileInfo, rebind bool) (string, bool, error) {
@@ -87,20 +88,20 @@ func repairAction(t scheduler.Task, exe string, self os.FileInfo, rebind bool) (
 		// Explicit rebinding selects a path, even when two links currently
 		// resolve to the same file. Their targets may diverge on upgrade.
 		if t.Command == exe {
-			return "已绑定当前路径，无需更改", false, nil
+			return i18n.Text().AppAlreadyBound, false, nil
 		}
-		return "重新绑定", true, nil
+		return i18n.Text().AppRebind, true, nil
 	}
 	// Automatic repairs never treat a denied or transiently unavailable
 	// path as missing.
 	old, err := os.Stat(t.Command)
 	switch {
 	case err == nil && os.SameFile(self, old):
-		return "路径有效，无需修复", false, nil
+		return i18n.Text().AppPathValid, false, nil
 	case err == nil && !old.IsDir():
-		return "保留已有副本", false, nil
+		return i18n.Text().AppKeepCopy, false, nil
 	case err != nil && !errors.Is(err, os.ErrNotExist):
 		return "", false, err
 	}
-	return "修复", true, nil
+	return i18n.Text().AppRepair, true, nil
 }

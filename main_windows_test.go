@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/amorphobia/backrun/internal/eventlog"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"golang.org/x/sys/windows"
 )
 
@@ -30,9 +31,9 @@ func TestProgramEvents(t *testing.T) {
 				t.Fatal("missing start event", ids)
 			}
 			return tc.err
-		}, func(id uint32, message string) error {
+		}, func(id uint32, message eventlog.Message) error {
 			ids = append(ids, id)
-			messages = append(messages, message)
+			messages = append(messages, message.Text(id))
 			return windows.ERROR_ACCESS_DENIED
 		})
 		if got != tc.err || !slices.Equal(ids, tc.ids) {
@@ -45,6 +46,35 @@ func TestProgramEvents(t *testing.T) {
 		}
 		if !strings.HasSuffix(messages[len(messages)-1], "退出码 "+tc.code) {
 			t.Error(messages)
+		}
+	}
+}
+
+func TestSelectLanguage(t *testing.T) {
+	defer i18n.Set("zh-CN")
+	preferred := func() string { return "zh-CN" }
+	for _, tc := range []struct {
+		args, env, remaining string
+		english, invalid     bool
+	}{
+		{"", "", "", false, false},
+		{"--lang en", "", "", true, false},
+		{"--lang=en-US help", "zh-CN", "help", true, false},
+		{"-L zh status demo", "en", "status demo", false, false},
+		{"-L=zh-Hans -h", "en", "-h", false, false},
+		{"version", "en-GB", "version", true, false},
+		{"version", "invalid", "version", false, false},
+		{"set demo arguments -- --lang en", "zh", "set demo arguments -- --lang en", false, false},
+		{"run -- --lang", "", "run -- --lang", false, false},
+		{"--lang", "", "", false, true},
+		{"-L --help", "en", "", true, true},
+		{"--lang= --help", "", "", false, true},
+		{"--lang de-DE help", "", "", false, true},
+		{"--lang en -L zh", "", "", true, true},
+	} {
+		tail, err := selectLanguage(strings.Fields(tc.args), tc.env, preferred)
+		if (err != nil) != tc.invalid || strings.Join(tail, " ") != tc.remaining || (i18n.Text() == i18n.English()) != tc.english {
+			t.Errorf("%+v: tail %q, English %t, error %v", tc, tail, i18n.Text() == i18n.English(), err)
 		}
 	}
 }

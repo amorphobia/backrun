@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"golang.org/x/sys/windows"
 )
 
@@ -70,7 +71,7 @@ func parseDefinition(path, name, sid, taskXML, data string) (Task, error) {
 		return t, err
 	}
 	if !strings.EqualFold(path, TaskPath(name)) {
-		return t, errors.New("任务路径不匹配")
+		return t, errors.New(i18n.Text().AppTaskPathMismatch)
 	}
 	// The BSTR is already decoded. Discard only the UTF-16 declaration.
 	if strings.HasPrefix(taskXML, "<?xml ") {
@@ -78,17 +79,17 @@ func parseDefinition(path, name, sid, taskXML, data string) (Task, error) {
 	}
 	var d definition
 	if err := xml.Unmarshal([]byte(taskXML), &d); err != nil {
-		return t, errors.New("无法解析计划任务 XML")
+		return t, errors.New(i18n.Text().AppTaskXML)
 	}
 	if d.Source != "Backrun" || len(d.Principals) != 1 {
-		return t, errors.New("来源或主体不属于 Backrun")
+		return t, errors.New(i18n.Text().AppTaskSource)
 	}
 	p := d.Principals[0]
 	if p.XMLName.Space != d.XMLName.Space || !matchesSID(p.UserID, sid) || p.LogonType != "InteractiveToken" || (p.RunLevel != "" && p.RunLevel != "LeastPrivilege") {
-		return t, errors.New("主体与当前用户或运行权限不符")
+		return t, errors.New(i18n.Text().AppTaskPrincipal)
 	}
 	if len(d.Actions.Items) != 1 {
-		return t, errors.New("应当只有一个 Exec 动作")
+		return t, errors.New(i18n.Text().AppTaskActionCount)
 	}
 	a := d.Actions.Items[0]
 	// GetTask echoes the casing of its argument in Name and Path. The action
@@ -100,24 +101,24 @@ func parseDefinition(path, name, sid, taskXML, data string) (Task, error) {
 	operand, ok := strings.CutPrefix(a.Arguments, prefix)
 	if a.XMLName.Space != d.XMLName.Space || a.XMLName.Local != "Exec" || !filepath.IsAbs(a.Command) ||
 		!ok || !strings.EqualFold(operand, windows.EscapeArg(name)) {
-		return t, errors.New("监管动作与任务名不符")
+		return t, errors.New(i18n.Text().AppTaskAction)
 	}
 	name = strings.Trim(operand, "\"")
 	if d.Settings.RestartOnFailure != nil || (d.Settings.MultipleInstancesPolicy != "" && d.Settings.MultipleInstancesPolicy != "IgnoreNew") {
-		return t, errors.New("调度器的重试或多实例策略有冲突")
+		return t, errors.New(i18n.Text().AppTaskRetry)
 	}
 	c, err := config.Decode(data)
 	if err != nil {
-		return t, fmt.Errorf("任务数据无效: %w", err)
+		return t, fmt.Errorf(i18n.Text().AppTaskData, err)
 	}
 	c.Description = d.Description
 	if len(d.Triggers.Items) > 1 {
-		return t, errors.New("存在额外触发器")
+		return t, errors.New(i18n.Text().AppTaskTriggers)
 	}
 	if len(d.Triggers.Items) == 1 {
 		tr := d.Triggers.Items[0]
 		if tr.XMLName.Space != d.XMLName.Space || tr.XMLName.Local != "LogonTrigger" || !matchesSID(tr.UserID, sid) {
-			return t, errors.New("触发器不属于当前用户")
+			return t, errors.New(i18n.Text().AppTaskUser)
 		}
 		c.Autostart = tr.Enabled == nil || *tr.Enabled
 		c.AutostartDelay, err = parseLogonDelay(tr.Delay)

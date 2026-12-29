@@ -12,6 +12,7 @@ import (
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
 	"github.com/amorphobia/backrun/internal/eventlog"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/taskfile"
@@ -177,7 +178,7 @@ func (m *manager) refreshThen(prefer string, onSuccess func()) {
 			// The active window polls every five seconds. Log a continuous
 			// scheduler outage once, until a successful refresh clears it.
 			if err != nil && m.loadErr == nil {
-				reportGUIError("读取任务列表", err)
+				reportGUIError("read-tasks", err)
 			}
 			m.loadErr = err
 			m.instances = instances
@@ -193,6 +194,7 @@ func (m *manager) refreshThen(prefer string, onSuccess func()) {
 }
 
 func (m *manager) perform(action string, t scheduler.Task) {
+	msg := i18n.Text()
 	switch action {
 	case "refresh":
 		m.message, m.checks = "", nil
@@ -204,20 +206,20 @@ func (m *manager) perform(action string, t scheduler.Task) {
 	case "warnings":
 		if err := errors.Join(m.warnings...); err != nil {
 			_, dialogErr := mygo.Dialog.Message(mygo.MessageOptions{Parent: m.window, Type: mygo.MessageWarning,
-				Title: "Backrun", Message: "以下任务未能读取，已跳过", Detail: err.Error()})
+				Title: "Backrun", Message: msg.GUISkippedWarning, Detail: err.Error()})
 			if dialogErr != nil {
-				reportGUIError("显示任务警告", dialogErr)
+				reportGUIError("show-warnings", dialogErr)
 			}
 		}
 	case "add":
-		m.openEditor(action, "新建任务", scheduler.Task{}, newTaskEditor("", config.Config{}))
+		m.openEditor(action, msg.GUINewTitle, scheduler.Task{}, newTaskEditor("", config.Config{}))
 	case "edit":
-		m.openEditor(action, "编辑任务 · "+t.Name, t, newTaskEditor(t.Name, t.Config))
+		m.openEditor(action, fmt.Sprintf(msg.GUIEditTitle, t.Name), t, newTaskEditor(t.Name, t.Config))
 	case "copy":
-		m.openEditor(action, "复制任务 · "+t.Name, t, newTaskEditor("", core.CopyConfig(t)))
+		m.openEditor(action, fmt.Sprintf(msg.GUICopyTitle, t.Name), t, newTaskEditor("", core.CopyConfig(t)))
 	case "rename":
 		if t.RequireStopped() == nil {
-			m.openEditor(action, "重命名任务", t, nil)
+			m.openEditor(action, msg.GUIRenameTitle, t, nil)
 		}
 	case "import":
 		m.importXML()
@@ -226,7 +228,7 @@ func (m *manager) perform(action string, t scheduler.Task) {
 	case "check-all":
 		m.openChecks()
 	case "check":
-		m.busy = "正在检查运行条件…"
+		m.busy = msg.GUIChecking
 		go func() {
 			report, err := core.Check(t, false)
 			m.window.Update(func() {
@@ -235,7 +237,7 @@ func (m *manager) perform(action string, t scheduler.Task) {
 					return
 				}
 				if err != nil {
-					showError(m.window, "检查运行条件", err)
+					showError(m.window, "check", err)
 					return
 				}
 				if current := m.current(); current.SameDefinition(t) && current.State == t.State {
@@ -244,7 +246,7 @@ func (m *manager) perform(action string, t scheduler.Task) {
 			})
 		}()
 	case "remove":
-		if confirm(m.window, "删除任务“"+t.Name+"”？", "只删除任务定义。程序、工作目录和日志文件会保留。", "删除") {
+		if confirm(m.window, fmt.Sprintf(msg.GUIConfirmDelete, t.Name), msg.GUIDeleteHint, msg.GUIDelete) {
 			m.change(action, t)
 		}
 	case "start", "stop", "restart", "force-stop":
@@ -253,12 +255,12 @@ func (m *manager) perform(action string, t scheduler.Task) {
 }
 
 func (m *manager) change(action string, t scheduler.Task) {
-	m.busy = "正在处理“" + t.Name + "”…"
+	m.busy = fmt.Sprintf(i18n.Text().GUIProcessing, t.Name)
 	if t.Active() && (action == "stop" || action == "force-stop" || action == "restart") {
 		// Polling pauses during writes. Keep the pending state local to
 		// this task until the worker finishes and refreshes the snapshot.
 		m.stopping = &pendingStop{name: t.Name, forcing: action == "force-stop"}
-		m.busy = "正在停止“" + t.Name + "”…"
+		m.busy = fmt.Sprintf(i18n.Text().GUIStoppingTask, t.Name)
 	}
 	m.writing = true
 	go func() {
@@ -282,9 +284,13 @@ func (m *manager) change(action string, t scheduler.Task) {
 			}
 			m.message = ""
 			if err != nil {
-				showError(m.window, "执行 "+action, err)
+				showError(m.window, action, err)
 			} else {
-				m.message = t.Name + " · " + map[string]string{"remove": "已删除", "start": "已请求启动", "stop": "已停止", "force-stop": "已强制停止", "restart": "已请求重启"}[action]
+				msg := i18n.Text()
+				m.message = t.Name + " · " + map[string]string{
+					"remove": msg.GUIDeleted, "start": msg.GUIStartRequested, "stop": msg.GUIStopped,
+					"force-stop": msg.GUIForced, "restart": msg.GUIRestartRequested,
+				}[action]
 				delete(m.instances, t.Name)
 			}
 			m.checks = nil
@@ -294,24 +300,24 @@ func (m *manager) change(action string, t scheduler.Task) {
 	}()
 }
 
-// Only fixed operation labels go into the shared Windows log. The original
+// Only stable operation IDs go into the shared Windows log. The original
 // message, including any user-provided paths, stays in the dialog.
 func reportGUIError(operation string, err error) {
-	_ = eventlog.Write(eventlog.GUIFailed, eventlog.FailureText("GUI "+operation, err))
+	_ = eventlog.Write(eventlog.GUIFailed, eventlog.GUIFailure(operation, err))
 }
 
 func showError(w *mygo.Window, operation string, err error) {
 	reportGUIError(operation, err)
-	_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: w, Title: "Backrun", Type: mygo.MessageError, Message: err.Error(), Buttons: []string{"确定"}})
+	_, _ = mygo.Dialog.Message(mygo.MessageOptions{Parent: w, Title: "Backrun", Type: mygo.MessageError, Message: err.Error(), Buttons: []string{i18n.Text().GUIOK}})
 }
 
 func confirm(w *mygo.Window, message, detail, action string) bool {
 	r, err := mygo.Dialog.Message(mygo.MessageOptions{
 		Parent: w, Title: "Backrun", Type: mygo.MessageWarning, Message: message, Detail: detail,
-		Buttons: []string{action, "取消"}, DefaultButton: 1, CancelButton: 1,
+		Buttons: []string{action, i18n.Text().GUICancel}, DefaultButton: 1, CancelButton: 1,
 	})
 	if err != nil {
-		reportGUIError("显示确认框", err)
+		reportGUIError("confirm", err)
 		return false
 	}
 	return r.Button == 0
@@ -320,15 +326,16 @@ func confirm(w *mygo.Window, message, detail, action string) bool {
 var xmlFilter = []mygo.FileFilter{{Name: "Backrun XML", Extensions: []string{"xml"}}}
 
 func (m *manager) importXML() {
-	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: m.window, Title: "导入 Backrun 任务", Filters: xmlFilter})
+	msg := i18n.Text()
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: m.window, Title: msg.GUIImportTitle, Filters: xmlFilter})
 	if err != nil {
-		showError(m.window, "选择导入文件", err)
+		showError(m.window, "choose-import", err)
 		return
 	}
 	if len(paths) == 0 {
 		return
 	}
-	m.busy = "正在读取 XML…"
+	m.busy = msg.GUIReadingXML
 	go func() {
 		name, cfg, err := taskfile.Read(paths[0], nil)
 		m.window.Update(func() {
@@ -337,27 +344,28 @@ func (m *manager) importXML() {
 				return
 			}
 			if err != nil {
-				showError(m.window, "读取导入文件", err)
+				showError(m.window, "read-import", err)
 				return
 			}
-			m.openEditor("add", "导入任务 · 请核对配置", scheduler.Task{}, newImportEditor(name, cfg))
+			m.openEditor("add", msg.GUIReviewTitle, scheduler.Task{}, newImportEditor(name, cfg))
 		})
 	}()
 }
 
 func (m *manager) exportXML(t scheduler.Task) {
-	if !confirm(m.window, "导出“"+t.Name+"”的配置？", "XML 包含完整启动参数和环境变量明文，请妥善保管。", "继续") {
+	msg := i18n.Text()
+	if !confirm(m.window, fmt.Sprintf(msg.GUIConfirmExport, t.Name), msg.GUIExportHint, msg.GUIContinue) {
 		return
 	}
-	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: m.window, Title: "导出 Backrun 任务", DefaultPath: t.Name + ".xml", Filters: xmlFilter})
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: m.window, Title: msg.GUIExportTitle, DefaultPath: t.Name + ".xml", Filters: xmlFilter})
 	if err != nil {
-		showError(m.window, "选择导出文件", err)
+		showError(m.window, "choose-export", err)
 		return
 	}
 	if path == "" {
 		return
 	}
-	m.busy = "正在导出 XML…"
+	m.busy = msg.GUIExportingXML
 	m.writing = true
 	go func() {
 		data, err := config.EncodeExport(t.Name, t.Config)
@@ -370,10 +378,10 @@ func (m *manager) exportXML(t scheduler.Task) {
 				return
 			}
 			if err != nil {
-				showError(m.window, "导出任务", err)
+				showError(m.window, "export", err)
 				return
 			}
-			m.message = fmt.Sprintf("已导出到 %s", path)
+			m.message = fmt.Sprintf(msg.GUIExported, path)
 		})
 	}()
 }

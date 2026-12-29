@@ -165,7 +165,7 @@ func TestAutoStopStages(t *testing.T) { deliveryController(t, "auto-controller")
 func TestAutoSkipsMissingConsole(t *testing.T) {
 	job, process := deliveryTarget(t, t.TempDir(), "window-only")
 	var event uint32
-	log := &events{write: func(id uint32, _ string) error { event = id; return nil }}
+	log := &events{write: func(id uint32, _ eventlog.Message) error { event = id; return nil }}
 	var a attempt
 	start := time.Now()
 	if f := a.stopJob(job, config.Config{}, log); f != nil {
@@ -181,8 +181,8 @@ func testAutoStop(t *testing.T) {
 	dir := t.TempDir()
 	job, process := deliveryTarget(t, dir, "mixed")
 	var event uint32
-	log := &events{write: func(id uint32, message string) error {
-		t.Log(message)
+	log := &events{write: func(id uint32, message eventlog.Message) error {
+		t.Log(message.Text(id))
 		event = id
 		return nil
 	}}

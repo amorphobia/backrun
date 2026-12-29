@@ -6,9 +6,10 @@ $ErrorActionPreference = 'Stop'
 $Exe = (Resolve-Path -LiteralPath $Exe).ProviderPath
 
 # Read the two pipes concurrently as strict UTF-8, outside any shell pipeline.
-function Invoke-Reference([string]$Argument) {
+function Invoke-Reference([string]$Argument, [string]$Language = '') {
     $start = [Diagnostics.ProcessStartInfo]::new($Exe, $Argument)
     $start.UseShellExecute = $false
+    if ($Language) { $start.EnvironmentVariables['BACKRUN_LANG'] = $Language }
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = $start.StandardErrorEncoding = [Text.UTF8Encoding]::new($false, $true)
@@ -46,6 +47,22 @@ function Get-ReferenceHelp([string]$Command = '') {
 # Check global help and incomplete add first, before any command taking a name.
 # Use only help forms for repair and run. Never invoke either command directly.
 $help = Get-ReferenceHelp
+$english = Invoke-Reference 'help' 'en-US'
+$chinese = Invoke-Reference 'help' 'zh-CN'
+# Keep the script itself ASCII for Windows PowerShell 5.1 (UTF-8 without BOM).
+if (!$english.Out.Contains('Usage') -or $chinese.Out -notmatch '\u7528\u6cd5' -or
+    $english.Out -cne (Invoke-Reference '--lang en --help' 'zh-CN').Out -or
+    $chinese.Out -cne (Invoke-Reference '-L zh -h' 'en-US').Out -or
+    $chinese.Out -cne (Invoke-Reference '--lang=zh-Hans help' 'en-US').Out) {
+    throw 'Language aliases or precedence failed.'
+}
+foreach ($invalid in '--lang', '--lang=', '--lang=de-DE version', '-L en --lang zh help') {
+    $result = Invoke-Reference $invalid 'en-US'
+    if ($result.Code -ne 2 -or $result.Out -or !$result.Err.Contains('--lang')) {
+        throw "Unexpected output for $invalid."
+    }
+}
+Write-Output 'Verified en-US and zh-CN help, language aliases, overrides and invalid language options.'
 $bad = Invoke-Reference 'add'
 if ($bad.Code -ne 2 -or $bad.Out -or !$bad.Err.Contains('backrun add <name> <path> [options] [-- <parameters...>]')) {
     throw 'Expected incomplete add to print its usage on stderr with a nonzero exit and empty stdout.'

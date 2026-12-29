@@ -3,7 +3,6 @@
 package supervisor
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
@@ -25,7 +24,7 @@ func Run(name string, c config.Config, guard RetryGuard) uint32 {
 
 // ConfigError reports failures that occur before the supervisor can start.
 func ConfigError(name string, err error) uint32 {
-	return newEvents(name).fail(&failure{eventlog.Config, "读取或校验任务配置", err})
+	return newEvents(name).fail(&failure{eventlog.Config, "config", err})
 }
 
 func shouldRestart(policy string, code uint32) bool {
@@ -55,7 +54,7 @@ func (a *attempt) nextDelay(c config.Config, ended time.Time) (time.Duration, bo
 func run(c config.Config, log *events, live *instance.Publisher, guard RetryGuard) uint32 {
 	env, err := taskEnvironment(c.Environment)
 	if err != nil {
-		return log.fail(&failure{eventlog.Config, "准备目标进程环境", err})
+		return log.fail(&failure{eventlog.Config, "environment", err})
 	}
 	round := attempt{live: live, guard: guard}
 	for {
@@ -71,19 +70,19 @@ func run(c config.Config, log *events, live *instance.Publisher, guard RetryGuar
 			return 0
 		}
 		if code != 0 {
-			log.emit(eventlog.Exit, fmt.Sprintf("首进程异常退出，退出码 %d", code))
+			log.emit(eventlog.Exit, eventlog.ExitCode(code))
 		} else {
-			log.emit(eventlog.Completed, "进程树已结束，首进程正常退出，退出码 0")
+			log.emit(eventlog.Completed, eventlog.Message{})
 		}
 		if !shouldRestart(c.Policy(), code) {
 			return code
 		}
 		delay, allowed := round.nextDelay(c, ended)
 		if !allowed {
-			log.emit(eventlog.RestartLimit, fmt.Sprintf("已达到连续重启上限 %d 次，停止重试，首进程退出码 %d", c.Limit(), code))
+			log.emit(eventlog.RestartLimit, eventlog.Retry(code, c.Limit(), 0))
 			return code
 		}
-		log.emit(eventlog.Restart, fmt.Sprintf("首进程退出码 %d，已连续重启 %d 次，计划在 %s 后重启", code, round.consecutive, delay))
+		log.emit(eventlog.Restart, eventlog.Retry(code, round.consecutive, delay))
 		live.WaitingUntil(ended, delay, round.consecutive)
 		if live.WaitStop(time.Until(ended.Add(delay))) {
 			return 0

@@ -14,6 +14,7 @@ import (
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
 	"github.com/amorphobia/backrun/internal/eventlog"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/logfile"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/winargs"
@@ -35,7 +36,7 @@ func list(out io.Writer, tasks []scheduler.Task, asJSON bool) error {
 	if asJSON {
 		return json.NewEncoder(out).Encode(items)
 	}
-	if _, err := fmt.Fprintln(out, "名称\t状态\t登录自启"); err != nil {
+	if _, err := fmt.Fprintln(out, i18n.Text().CLIListHeader); err != nil {
 		return err
 	}
 	for _, t := range items {
@@ -65,16 +66,16 @@ func printEvents(out io.Writer, entries []eventlog.Entry, r Request) error {
 		return json.NewEncoder(out).Encode(entries)
 	}
 	if len(entries) == 0 {
-		_, err := fmt.Fprintln(out, "未找到匹配的 Backrun 事件记录")
+		_, err := fmt.Fprintln(out, i18n.Text().CLINoEvents)
 		return err
 	}
-	if _, err := fmt.Fprintln(out, "事件时间（本地）\t级别\tID\t来源\t详情"); err != nil {
+	if _, err := fmt.Fprintln(out, i18n.Text().CLIEventsHeader); err != nil {
 		return err
 	}
 	for _, e := range entries {
-		source := "程序"
+		source := i18n.Text().CLIEventSystem
 		if e.Scope == "task" {
-			source = "任务 · " + singleLine(e.Name)
+			source = fmt.Sprintf(i18n.Text().CLIEventTask, singleLine(e.Name))
 		}
 		if _, err := fmt.Fprintf(out, "%s\t%s\t%d\t%s\t%s\n", e.Time.Local().Format(time.DateTime),
 			e.LevelText(), e.ID, source, singleLine(e.Message)); err != nil {
@@ -144,7 +145,7 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 			return err
 		}
 		for _, w := range warnings {
-			fmt.Fprintln(diag, "跳过:", w)
+			fmt.Fprintln(diag, i18n.Text().CLISkipped, w)
 		}
 		if r.Command == "check" {
 			return printCheckAll(out, core.CheckAll(tasks, len(warnings)), r.JSON)
@@ -163,7 +164,7 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 			return err
 		}
 		if d := core.Runtime(t); d != nil && slices.Contains(d.ChangedKeys, stream) {
-			fmt.Fprintf(diag, "提示：%s 的路径待重启生效。将打开已保存的路径，当前实例可能仍在写入旧文件。\n", stream)
+			fmt.Fprintf(diag, i18n.Text().CLIPendingStream, stream)
 		}
 		return logfile.OpenCLI(path, r.GUI)
 	}
@@ -187,10 +188,10 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 			return err
 		}
 		for _, w := range warnings {
-			fmt.Fprintln(diag, "跳过:", w)
+			fmt.Fprintln(diag, i18n.Text().CLISkipped, w)
 		}
 		if len(results) == 0 {
-			fmt.Fprintln(out, "未找到可管理的任务")
+			fmt.Fprintln(out, i18n.Text().CLINoTasks)
 		}
 		var failures []error
 		for _, item := range results {
@@ -215,7 +216,7 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 			if err := s.ConfigureEnv(r.Name, r.Env, r.Command == "reset"); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(out, "已更新 %s 的环境变量配置\n", r.Name)
+			_, err = fmt.Fprintf(out, i18n.Text().CLIEnvironmentUpdated, r.Name)
 			return err
 		}
 		if r.Key == "arguments" {
@@ -230,7 +231,7 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "已更新 %s 的 %s\n", r.Name, r.Key)
+		_, err = fmt.Fprintf(out, i18n.Text().CLISettingUpdated, r.Name, r.Key)
 		return err
 	case "start", "stop", "restart":
 		control := s.Control
@@ -255,26 +256,26 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 		if err := s.Add(r.Name, r.Config); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "已注册 %s\n", r.Name)
+		fmt.Fprintf(out, i18n.Text().CLITaskRegistered, r.Name)
 	case "copy":
 		if err := s.Copy(r.Name, r.NewName, r.Config.Autostart); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "已将任务 %s 复制为 %s，启动前请核对副本的工作目录和文件路径\n", r.Name, r.NewName)
+		_, err = fmt.Fprintf(out, i18n.Text().CLITaskCopied, r.Name, r.NewName)
 		return err
 	case "rename":
 		if err := s.Rename(r.Name, r.NewName); err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "已将任务 %s 重命名为 %s\n", r.Name, r.NewName)
+		_, err = fmt.Fprintf(out, i18n.Text().CLITaskRenamed, r.Name, r.NewName)
 		return err
 	case "remove":
 		if err := s.Remove(r.Name); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "已删除任务 %s，用户文件已保留\n", r.Name)
+		fmt.Fprintf(out, i18n.Text().CLITaskRemoved, r.Name)
 	default:
-		return errors.New("未知操作")
+		return errors.New(i18n.Text().CLIUnknownOperation)
 	}
 	return nil
 }

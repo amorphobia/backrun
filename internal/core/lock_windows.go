@@ -2,14 +2,18 @@ package core
 
 import (
 	"crypto/sha256"
-	"errors"
 	"fmt"
 	"runtime"
 
+	"github.com/amorphobia/backrun/internal/i18n"
 	"golang.org/x/sys/windows"
 )
 
-var errBusy = errors.New("另一个 Backrun 实例正在处理此操作")
+type busyError struct{}
+
+func (busyError) Error() string { return i18n.Text().AppBusy }
+
+var errBusy = busyError{}
 
 // Cross-process guards exist only while commands are alive. The SID isolates
 // accounts. A digest keeps even long registered names within the kernel limit.

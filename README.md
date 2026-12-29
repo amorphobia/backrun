@@ -1,5 +1,7 @@
 # Backrun
 
+To use Backrun in English, run `backrun --lang en` for the GUI or `backrun --lang en help` for the CLI. Set `BACKRUN_LANG=en-US` to override your Windows language preferences.
+
 用一个 Windows x64 EXE 通过图形界面或命令行管理当前用户的后台应用。任务计划程序保存配置并启动监管器，每个运行中的任务各有一个监管进程。关闭管理窗口或退出 CLI 不会停止任务。
 
 目标平台为 Windows 11 和 Windows Server 2022 Desktop Experience。使用普通账户，无需安装或保存密码。机器上的任务计划程序必须允许当前用户在 `\Backrun` 下注册任务。程序不会提权或调整 ACL。实测环境及尚未验证的部分见 [Windows 验收记录](VALIDATION.md)。
@@ -33,6 +35,32 @@
 **试用版兼容性**　默认构建使用 Windows 控制台子系统，内嵌 `consoleAllocationPolicy=detached`。Windows 11 24H2 和 Windows Server 2025 起支持该策略。[微软文档](https://learn.microsoft.com/en-us/windows/console/console-allocation-policy)
 
 在旧版 Windows 11 和 Server 2022 上（系统构建号低于 26100），无参启动和执行内部 `run <name>` 时，Backrun 会在打开窗口或启动监管前调用 `FreeConsole()` 脱离控制台。系统可能在此之前短暂显示黑框。管理命令、帮助和参数错误仍保留终端输出。
+
+## 界面和命令行语言
+
+Backrun 内置简体中文（`zh-CN`）和英语（`en-US`）。语言在启动时确定，按以下顺序选择。
+
+1. 全局选项 `-L` 或 `--lang`，放在子命令之前。省略子命令时以指定语言打开 GUI。
+2. 当前进程的 `BACKRUN_LANG` 环境变量。
+3. 当前 Windows 用户的首选显示语言列表，依次尝试，跳过不支持的语言。
+4. 没有匹配项时使用英语。
+
+| 语言标签示例 | 使用的翻译 |
+|---|---|
+| `en`、`en-US`、`en-GB` | `en-US` |
+| `zh`、`zh-CN`、`zh-Hans`、`zh-SG` | `zh-CN` |
+
+语言标签按主语言匹配，忽略大小写。目前所有 `zh` 变体（包括 `zh-Hant` 和 `zh-TW`）均使用简体中文。显式指定不支持的语言、缺少选项值或重复指定选项时返回 2。环境变量无效时继续匹配 Windows 偏好。
+
+```powershell
+backrun --lang en
+backrun -L zh-Hans help add
+backrun --lang=en-US events demo
+$env:BACKRUN_LANG = 'zh-CN'
+backrun info demo
+```
+
+语言选择只影响当前 Backrun 进程。它不会写入任务配置，也不会改变 Windows 的语言偏好。命令名、选项、配置键、`get` 的原始值、XML、JSON 字段名和枚举值保持一致。JSON 中供人阅读的 `message` 会随语言变化，脚本应使用事件 ID、状态、级别或检查项键判断。Windows 原生对话框和系统返回的错误详情可能沿用系统语言。
 
 ## 图形界面
 
@@ -572,6 +600,14 @@ CLI 优先使用当前终端的 `EDITOR`，支持带参数的命令，如 `$env:
 
 每个监管实例对相同事件 ID 每分钟最多写一次。日志写入失败不会改变任务结果。在任务计划程序中直接结束实例或强制终止监管器时，可能没有停止记录。Backrun 不安装系统级事件源或消息资源，事件查看器可能提示找不到描述，可在“Windows 日志 → 应用程序”的事件“详细信息”中查看原始字符串。
 
+从 0.19 起，一条事件包含两条字符串。第一条是可直接阅读的英文原文，任务事件保留 `[任务名]` 前缀。第二条是含格式版本、消息标识、名称和必要参数的 JSON。以下是一次自动重试（事件 202）的结构化数据示例。
+
+```json
+{"v":1,"key":"restart","name":"demo","args":{"code":23,"count":0,"delay":"5s"}}
+```
+
+`events` 和 GUI 在读取时用所选语言显示同一条记录，无需重启任务。旧版 Backrun 仍能读取第一条原文。旧事件只保留原来的语言，结构化数据损坏或版本和消息标识无法识别时也会显示原文。Windows 事件中的参数不含目标程序的启动参数或环境变量值。
+
 ## 下载与自动发布
 
 [正式版](https://github.com/amorphobia/backrun/releases/latest)和 [master 预览版](https://github.com/amorphobia/backrun/releases/tag/latest)均提供 Windows x64 的 `backrun.exe`、校验文件 `backrun.exe.sha256` 和 `LICENSE`。可用 `Get-FileHash .\backrun.exe -Algorithm SHA256` 核对下载文件。
@@ -600,6 +636,8 @@ go build -trimpath -ldflags="-s -w" -o dist/backrun.exe .
 
 构建前请运行 `go generate .`。[资源生成程序](assets/generate.go) 用 MyGo 将 [`assets/backrun.svg`](assets/backrun.svg) 分别渲染为 16、20、24、32、40、48、64、128 和 256 px，打包为临时 ICO。随后 `windres` 按照[资源定义](assets/backrun.rc)，将图标、[应用清单](assets/backrun.manifest)和[版本号](internal/version/version.go) 编译到 `backrun_windows_amd64.syso`。临时 ICO 会自动清理，Git 会忽略 `.syso`。
 
+翻译源文件在 [internal/i18n/locales](internal/i18n/locales) 中，按语言和模块拆分。两种语言使用相同的键名和 Go 格式占位符。`go generate .` 会校验重复键、缺失翻译和占位符，并生成 [Go 消息字段](internal/i18n/messages_gen.go)。更新翻译后请重新生成并运行 `go test ./...`。构建时通过 `go:embed` 将 JSON 嵌入 EXE，无需分发语言文件。
+
 `go build` 会自动链接已有的资源文件，但不会运行生成命令。修改 SVG、清单或版本号后，请重新运行 `go generate .` 再构建。EXE、主窗口和任务编辑窗口共用内嵌图标，运行时无需额外的资源文件。
 
 `version` 与 Windows 文件属性共用版本号。构建时有未提交修改，提交号会带上 `-dirty` 后缀。GUI、`status` 和 `info` 显示短提交号，例如 `0e4bcc6-dirty`，`version` 保留完整提交号。JSON 仍分别提供 `revision` 和 `modified`。使用源码压缩包或显式指定 `-buildvcs=false` 时，缺少提交记录会显示“未知”。运行时无需安装 Git。
@@ -614,7 +652,7 @@ go build -trimpath -ldflags="-s -w" -o dist/backrun.exe .
 .\integration\Test-Windows.ps1 -Exe .\dist\backrun.exe -Cases T12 -DesktopSeconds 60
 ```
 
-第二条命令覆盖 T03–T11 和 T13–T29，会在 `\Backrun` 下创建唯一命名的临时任务，运行自建演示进程，检查归属后清理。若有其他任务，T11 会跳过全局修复。
+第二条命令覆盖 T03–T11 和 T13–T30，会在 `\Backrun` 下创建唯一命名的临时任务，运行自建演示进程，检查归属后清理。若有其他任务，T11 会跳过全局修复。
 
 - T13–T15 分别验证注册选项与参数透传、任务详情、环境变量管理。T16–T17 验证 XML 往返、预览、替换保护、相对路径和管道复制。
 - T18 核对运行条件报告和只读行为。T19 使用独立 EXE 副本验证按名修复和重新绑定。T20 验证任务事件、筛选和排序。T21 验证程序事件、错误信息脱敏和查询只读性。
@@ -622,8 +660,9 @@ go build -trimpath -ldflags="-s -w" -o dist/backrun.exe .
 - T25 用模拟编辑器验证输出流选择、路径传递、错误处理、等待编辑器退出以及待生效路径提示。T26 验证运行中复制、重名保护、重命名后的监管路径、登录自启、禁用状态和历史事件归属。T27 验证全部任务检查的汇总、故障与待重启提示、单任务兼容性及只读行为。
 - T28 检查自启和延迟的四种组合、禁用后保留延迟、XML 往返、复制和重命名，以及手动启动、重启和自动重试的独立性。
 - T29 验证停止策略、超时强制终止、等待期间管理其他任务和强制停止、重启顺序与配置变更保护、停止事件及 XML 往返。
+- T30 验证语言偏好与别名、参数边界、JSON 和 XML 的稳定性，以及同一条 Windows 事件的双语显示与原始数据。
 
-T20、T21、T24、T26、T27 和 T29 需要允许读写 Windows 应用程序日志。测试产生的事件按系统保留策略清理。
+T20、T21、T24、T26、T27、T29 和 T30 需要允许读写 Windows 应用程序日志。测试产生的事件按系统保留策略清理。
 
 第三条命令单独运行桌面观察场景，期间可无参数打开和关闭管理窗口。真实注销登录及任务计划程序界面编辑需单独验证。
 

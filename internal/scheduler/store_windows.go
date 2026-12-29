@@ -10,6 +10,7 @@ import (
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/eventlog"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/go-ole/go-ole"
 	"golang.org/x/sys/windows"
 )
@@ -37,7 +38,7 @@ func (t Task) Active() bool { return t.instances > 0 || t.State == "Running" || 
 
 func (t Task) RequireStopped() error {
 	if t.instances != 0 || (t.State != "Ready" && t.State != "Disabled") {
-		return errors.New("任务尚未停止或状态未知，请先执行 stop")
+		return errors.New(i18n.Text().AppStopFirst)
 	}
 	return nil
 }
@@ -58,9 +59,9 @@ func (s *Store) CheckAvailable(name string) error {
 		return nil
 	}
 	if b.err != nil {
-		return fmt.Errorf("检查任务 %q 是否存在: %w", name, b.err)
+		return fmt.Errorf(i18n.Text().AppTaskExistsCheck, name, b.err)
 	}
-	return fmt.Errorf("任务 %q 已存在，请使用 --name 指定新名称，或用 --replace 替换已停止的 Backrun 任务", name)
+	return fmt.Errorf(i18n.Text().AppTaskExists, name)
 }
 
 func (s *Store) registered(b *batch, name string) *ole.IDispatch {
@@ -69,12 +70,12 @@ func (s *Store) registered(b *batch, name string) *ole.IDispatch {
 		return nil
 	}
 	if s.folder == nil {
-		b.err = fmt.Errorf("任务 %q 不存在，请先 add", name)
+		b.err = fmt.Errorf(i18n.Text().AppTaskMissing, name)
 		return nil
 	}
 	reg := b.method(s.folder, "GetTask", name)
 	if missing(b.err) {
-		b.err = fmt.Errorf("任务 %q 不存在，请先 add: %w", name, b.err)
+		b.err = fmt.Errorf(i18n.Text().AppTaskMissingCause, name, b.err)
 	}
 	return reg
 }
@@ -90,7 +91,7 @@ func (s *Store) inspect(b *batch, reg *ole.IDispatch) (Task, *ole.IDispatch, err
 	}
 	t, err := parseDefinition(path, name, s.sid, doc, data)
 	if err != nil {
-		return Task{}, nil, fmt.Errorf("%q: %w，保留原任务", name, err)
+		return Task{}, nil, fmt.Errorf(i18n.Text().AppTaskKept, name, err)
 	}
 	state := b.number(reg, "State")
 	t.instances = b.number(b.method(reg, "GetInstances", 0), "Count")
@@ -170,7 +171,7 @@ func (s *Store) Create(t Task) error {
 		return err
 	}
 	if s.folder == nil {
-		return errors.New("未创建 Backrun 任务目录")
+		return errors.New(i18n.Text().AppFolderMissing)
 	}
 	data, err := config.Encode(t.Config)
 	if err != nil {
@@ -247,12 +248,12 @@ func (s *Store) register(b *batch, def *ole.IDispatch, t Task, flags int) error 
 	if b.err != nil {
 		var ce *comError
 		if flags == taskCreate && errors.As(b.err, &ce) && (ce.code == 0x800700b7 || ce.code == 0x80070050) {
-			return fmt.Errorf("任务 %q 已存在，请更换名称: %w", t.Name, b.err)
+			return fmt.Errorf(i18n.Text().AppNameTaken, t.Name, b.err)
 		}
 		if errors.As(b.err, &ce) && ce.code == 0x800700a1 {
-			return fmt.Errorf("调度器拒绝了任务路径，请缩短名称或移除无效字符: %w", b.err)
+			return fmt.Errorf(i18n.Text().AppNameRejected, b.err)
 		}
-		return fmt.Errorf("注册任务 %q: %w", t.Name, b.err)
+		return fmt.Errorf(i18n.Text().AppRegisterTask, t.Name, b.err)
 	}
 	return nil
 }
@@ -260,21 +261,21 @@ func (s *Store) register(b *batch, def *ole.IDispatch, t Task, flags int) error 
 func (s *Store) verifySaved(t Task, flags int) error {
 	check, err := s.Get(t.Name)
 	if err != nil {
-		return fmt.Errorf("已注册，回读失败: %w", err)
+		return fmt.Errorf(i18n.Text().AppReadBack, err)
 	}
 	if !check.SameDefinition(t) {
-		return fmt.Errorf("任务 %q 回读配置不一致，请检查任务定义", t.Name)
+		return fmt.Errorf(i18n.Text().AppReadBackMismatch, t.Name)
 	}
 	// Only a rename carries the original scheduler state into TASK_CREATE.
 	if flags == taskCreate && t.State != "" && (check.State != t.State || check.RequireStopped() != nil) {
-		return fmt.Errorf("新任务 %q 的状态与原任务不符", t.Name)
+		return fmt.Errorf(i18n.Text().AppReadBackState, t.Name)
 	}
 	// CLI, GUI, import and repair all pass through this read-back check.
 	// Previews and unchanged configurations never reach this point.
 	if flags == taskCreate {
-		_ = eventlog.Write(eventlog.TaskCreated, "已创建任务“"+t.Name+"”")
+		_ = eventlog.Write(eventlog.TaskCreated, eventlog.Registration(t.Name))
 	} else {
-		_ = eventlog.Write(eventlog.TaskUpdated, "已修改任务“"+t.Name+"”")
+		_ = eventlog.Write(eventlog.TaskUpdated, eventlog.Registration(t.Name))
 	}
 	return nil
 }
@@ -309,7 +310,7 @@ func (s *Store) Replace(old, next Task) error {
 // Re-read before changing the task, preserving unrelated scheduler properties.
 func (s *Store) update(old, next Task, requireStopped bool) error {
 	if old.Name != next.Name {
-		return errors.New("更新配置不能更改名称，请使用 rename")
+		return errors.New(i18n.Text().AppRenameRequired)
 	}
 	if err := next.Config.Validate(); err != nil {
 		return err
@@ -321,7 +322,7 @@ func (s *Store) update(old, next Task, requireStopped bool) error {
 		return err
 	}
 	if !current.SameDefinition(old) {
-		return errors.New("任务已被其他进程修改，请刷新后重试")
+		return errors.New(i18n.Text().AppTaskChanged)
 	}
 	if requireStopped {
 		if err := current.RequireStopped(); err != nil {
@@ -403,11 +404,11 @@ func (s *Store) remove(name string, expected *Task) error {
 		return err
 	}
 	if expected != nil && (!t.SameDefinition(*expected) || (expected.State == "Disabled") != (t.State == "Disabled")) {
-		return errors.New("任务已被其他进程修改，请刷新后重试")
+		return errors.New(i18n.Text().AppTaskChanged)
 	}
 	b.call(s.folder, "DeleteTask", t.Name, 0)
 	if b.err == nil {
-		_ = eventlog.Write(eventlog.TaskDeleted, "已删除任务“"+t.Name+"”")
+		_ = eventlog.Write(eventlog.TaskDeleted, eventlog.Registration(t.Name))
 	}
 	return b.err
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/taskfile"
 )
@@ -24,11 +25,11 @@ func exportTask(r Request, t scheduler.Task, out io.Writer) error {
 	}
 	if err := taskfile.Write(r.File, data, r.Force); err != nil {
 		if !r.Force && errors.Is(err, os.ErrExist) {
-			err = errors.New("文件已存在，如需覆盖请使用 --force")
+			err = errors.New(i18n.Text().CLIExportExists)
 		}
-		return fmt.Errorf("导出到 %q 失败: %w", r.File, err)
+		return fmt.Errorf(i18n.Text().CLIExportError, r.File, err)
 	}
-	_, err = fmt.Fprintf(out, "已将 %s 导出到 %s\n", t.Name, r.File)
+	_, err = fmt.Fprintf(out, i18n.Text().CLIExportSuccess, t.Name, r.File)
 	return err
 }
 
@@ -41,9 +42,9 @@ func importTask(r Request, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	action := "新建"
+	action, success := i18n.Text().CLICreate, i18n.Text().CLIImportCreated
 	if r.Replace {
-		action = "替换"
+		action, success = i18n.Text().CLIReplace, i18n.Text().CLIImportReplaced
 	}
 	if r.DryRun {
 		if err := previewImport(out, task, action); err != nil {
@@ -55,34 +56,33 @@ func importTask(r Request, in io.Reader, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if _, err := fmt.Fprintln(out, "\n运行条件（仅供参考，不影响导入）"); err != nil {
+		if _, err := fmt.Fprintln(out, i18n.Text().CLIPreviewAdvisory); err != nil {
 			return err
 		}
 		return report.writeText(out, true)
 	}
-	_, err = fmt.Fprintf(out, "已%s任务 %s\n", action, task.Name)
+	_, err = fmt.Fprintf(out, success, task.Name)
 	return err
 }
 
 func previewImport(out io.Writer, t scheduler.Task, action string) error {
 	item := describeTask(t)
-	_, err := fmt.Fprintf(out, `导入预览    将%s任务（未写入）
-任务名称    %s
-任务说明    %s
-登录自启    %s
-程序路径    %s
-启动参数    %d 个
-工作目录    %s
-环境变量    %s
-标准输入    %s
-标准输出    %s
-标准错误    %s
-%s
-监管程序    %s
-计划任务    %s
-`, action, item.Name, cmp.Or(singleLine(item.Description), "（无）"), t.Config.AutostartText(),
-		item.Executable, len(item.Arguments), item.WorkingDirectory, envPreview(item.Environment),
-		item.Stdin, item.Stdout, item.Stderr, item.policyText(),
-		item.Supervisor, item.TaskPath)
+	m := i18n.Text()
+	rows := detailRows{
+		{m.CLIPreview, fmt.Sprintf(m.CLIPreviewAction, action)},
+		{m.CLITaskName, item.Name},
+		{m.CLITaskDescription, cmp.Or(singleLine(item.Description), m.CLINone)},
+		{m.CLIStartAtLogon, t.Config.AutostartText()},
+		{m.CLIExecutable, item.Executable},
+		{m.CLIArguments, fmt.Sprintf(m.CLIArgumentCount, len(item.Arguments))},
+		{m.CLIWorkingDirectory, item.WorkingDirectory},
+		{m.CLIEnvironment, envPreview(item.Environment)},
+		{m.CLIStdin, item.Stdin},
+		{m.CLIStdout, item.Stdout},
+		{m.CLIStderr, item.Stderr},
+	}
+	rows = append(rows, item.policyRows()...)
+	rows = append(rows, [2]string{m.CLISupervisorPath, item.Supervisor}, [2]string{m.CLITaskPath, item.TaskPath})
+	_, err := io.WriteString(out, rows.text(""))
 	return err
 }

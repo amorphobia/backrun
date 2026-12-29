@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/version"
 )
 
@@ -59,45 +60,45 @@ func (d *Details) ConsecutiveText() string {
 		return ""
 	}
 	if *d.RestartLimit == 0 {
-		return fmt.Sprintf("%d 次", *d.ConsecutiveRestarts)
+		return fmt.Sprintf(i18n.Text().AppConsecutive, *d.ConsecutiveRestarts)
 	}
-	return fmt.Sprintf("%d / %d 次", *d.ConsecutiveRestarts, *d.RestartLimit)
+	return fmt.Sprintf(i18n.Text().AppConsecutiveLimit, *d.ConsecutiveRestarts, *d.RestartLimit)
 }
 
 func (d *Details) ConfigText() string {
 	if d == nil {
-		return "未知"
+		return i18n.Text().AppUnknown
 	}
 	switch d.ConfigState {
 	case ConfigApplied:
-		return "已生效"
+		return i18n.Text().AppConfigApplied
 	case ConfigPending:
 		var labels []string
 		for _, field := range processFields {
 			if slices.Contains(d.ChangedKeys, field.key) {
-				labels = append(labels, field.label)
+				labels = append(labels, field.label(i18n.Text()))
 			}
 		}
 		for _, key := range d.ChangedKeys {
 			switch key {
 			case "restart-max-delay":
-				labels = append(labels, "最大重启延迟")
+				labels = append(labels, i18n.Text().AppLabelRestartMax)
 			case "restart-limit":
-				labels = append(labels, "连续重启上限")
+				labels = append(labels, i18n.Text().AppLabelRestartLimit)
 			case "restart-reset-after":
-				labels = append(labels, "稳定运行时间")
+				labels = append(labels, i18n.Text().AppLabelStable)
 			case "stop-method":
-				labels = append(labels, "停止方式")
+				labels = append(labels, i18n.Text().AppLabelStopMethod)
 			case "stop-timeout":
-				labels = append(labels, "停止超时")
+				labels = append(labels, i18n.Text().AppLabelStopTimeout)
 			}
 		}
 		if len(labels) != 0 {
-			return "待重启（" + strings.Join(labels, "、") + "）"
+			return fmt.Sprintf(i18n.Text().AppConfigPendingKeys, strings.Join(labels, i18n.Text().AppSeparator))
 		}
-		return "待重启"
+		return i18n.Text().AppConfigPending
 	}
-	return "未知"
+	return i18n.Text().AppUnknown
 }
 
 func currentBuild() Runtime {
@@ -126,21 +127,21 @@ func (d Runtime) compareMetadata(current Runtime) string {
 func (d Details) PhaseText() string {
 	switch d.Phase {
 	case Running:
-		return "首进程运行中"
+		return i18n.Text().AppPhaseRunning
 	case Handoff:
-		return "后继进程运行中"
+		return i18n.Text().AppPhaseHandoff
 	case Waiting:
-		return "等待自动重启"
+		return i18n.Text().AppPhaseWaiting
 	case Stopping:
-		return "正在停止"
+		return i18n.Text().AppPhaseStopping
 	}
-	return "未知"
+	return i18n.Text().AppUnknown
 }
 
 func (d Runtime) BuildText() string {
 	revision := d.Revision
 	if revision == "" {
-		revision = "提交未知"
+		revision = i18n.Text().AppRevisionUnknown
 	} else if len(revision) > 7 {
 		revision = revision[:7]
 	}

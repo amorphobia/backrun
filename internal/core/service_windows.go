@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/supervisor"
@@ -168,7 +169,7 @@ func Run(name string) uint32 {
 		return supervisor.ConfigError(name, err)
 	}
 	if !t.Active() {
-		return supervisor.ConfigError(name, errors.New("没有已调度的实例"))
+		return supervisor.ConfigError(name, errors.New(i18n.Text().AppNoInstance))
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -178,7 +179,7 @@ func Run(name string) uint32 {
 		a, e1 := os.Stat(self)
 		b, e2 := os.Stat(t.Command)
 		if e1 != nil || e2 != nil || !os.SameFile(a, b) {
-			return supervisor.ConfigError(name, errors.New("监管程序与注册路径不一致"))
+			return supervisor.ConfigError(name, errors.New(i18n.Text().AppSupervisorPathMismatch))
 		}
 	}
 	release, err := acquire("run:"+t.Name, 0)
@@ -216,10 +217,10 @@ func (s *Service) controlTask(name, command string, expected *scheduler.Task, fo
 			return "", err
 		}
 		if expected != nil && !t.SameDefinition(*expected) {
-			return "", errors.New("任务已被其他进程修改，请刷新后重试")
+			return "", errors.New(i18n.Text().AppTaskChanged)
 		}
 		if force && command == "stop" && t.Active() && instance.RequestStop(t.Name, true, nil) {
-			return "已强制结束正在停止的实例", nil
+			return i18n.Text().AppForcedPending, nil
 		}
 		return "", errBusy
 	}
@@ -252,7 +253,7 @@ func (c controller) stopTask(t scheduler.Task) error {
 				return err
 			}
 			if current.State == "Unknown" || !current.SameDefinition(t) {
-				return errors.New("停止期间任务发生变化，未强制终止，请刷新后重试")
+				return errors.New(i18n.Text().AppChangedDuringStop)
 			}
 			if !current.Active() {
 				return nil
@@ -278,13 +279,13 @@ func control(s taskController, name, command string, expected *scheduler.Task, s
 		return "", err
 	}
 	if expected != nil && !t.SameDefinition(*expected) {
-		return "", errors.New("任务已被其他进程修改，请刷新后重试")
+		return "", errors.New(i18n.Text().AppTaskChanged)
 	}
 	if t.State == "Unknown" {
-		return "", errors.New("调度器状态未知，无法安全启停")
+		return "", errors.New(i18n.Text().AppUnknownControl)
 	}
 	if command == "start" && t.Active() {
-		return "任务已在运行或排队", nil
+		return i18n.Text().AppAlreadyRunning, nil
 	}
 	original := t
 	stopping := (command == "stop" || command == "restart") && t.Active()
@@ -302,7 +303,7 @@ func control(s taskController, name, command string, expected *scheduler.Task, s
 				break
 			}
 			if time.Now().After(deadline) {
-				return "", errors.New("等待旧实例退出超时，未请求新实例")
+				return "", errors.New(i18n.Text().AppExitTimeout)
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
@@ -311,23 +312,23 @@ func control(s taskController, name, command string, expected *scheduler.Task, s
 	// Wait for the old supervisor to release its lifetime mutex as well.
 	unlock, err := acquire("run:"+t.Name, 15000)
 	if err != nil {
-		return "", errors.New("等待旧监管进程退出失败，未请求新实例")
+		return "", errors.New(i18n.Text().AppSupervisorExitFailed)
 	}
 	unlock()
 	if stopping {
 		stopped(original.Name)
 		if command == "restart" && !t.SameDefinition(original) {
-			return "", errors.New("停止期间任务配置已改变，未启动新实例，请刷新后重试")
+			return "", errors.New(i18n.Text().AppChangedDuringRestart)
 		}
 	}
 	if command == "stop" {
-		return "任务已停止", nil
+		return i18n.Text().AppStopped, nil
 	}
 	if command != "start" && command != "restart" {
-		return "", errors.New("未知的启停命令")
+		return "", errors.New(i18n.Text().AppUnknownControlCommand)
 	}
 	if err := s.Start(name); err != nil {
 		return "", err
 	}
-	return "调度器已接受启动请求，目标程序的运行结果请通过 status 查看", nil
+	return i18n.Text().AppStartAccepted, nil
 }

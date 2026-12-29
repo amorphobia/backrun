@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/amorphobia/backrun/internal/i18n"
 )
 
 var exportRoot = xml.Name{Space: "urn:backrun:export", Local: "BackrunTask"}
@@ -48,10 +50,10 @@ func EncodeExport(name string, c Config) ([]byte, error) {
 // Neither arguments nor environment values undergo path resolution.
 func DecodeExport(data []byte, baseDir string) (string, Config, error) {
 	if !utf8.Valid(data) {
-		return "", Config{}, errors.New("请使用 UTF-8 编码的 Backrun XML")
+		return "", Config{}, errors.New(i18n.Text().AppXMLUseUTF8)
 	}
 	if !filepath.IsAbs(baseDir) {
-		return "", Config{}, errors.New("导入基准目录必须为绝对路径")
+		return "", Config{}, errors.New(i18n.Text().AppXMLImportBase)
 	}
 	var c parsedXML
 	data = bytes.TrimPrefix(data, []byte("\uFEFF"))
@@ -87,7 +89,7 @@ func (c *Config) resolvePaths(baseDir string) error {
 		// Paths such as D:worker.exe and \worker.exe depend on implicit
 		// drive state and cannot be resolved portably against baseDir.
 		if filepath.VolumeName(path) != "" || os.IsPathSeparator(path[0]) {
-			return errors.New("请使用完整绝对路径或不带盘符和根分隔符的相对路径")
+			return errors.New(i18n.Text().AppXMLPathInvalid)
 		}
 		*field = filepath.Join(baseDir, path)
 	}
