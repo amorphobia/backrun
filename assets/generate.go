@@ -64,8 +64,21 @@ func writeIcon(path string) error {
 	start := len(dir) + 16*len(sizes)
 	var images bytes.Buffer
 	for _, size := range sizes {
+		src := icon
+		if size < 24 {
+			// The gear is 24 units tall, centered at (34, 34). Leave a
+			// one-pixel margin above and below it at each small size.
+			side := 24 * float64(size) / float64(size-2)
+			origin := 34 - side/2
+			src, err = ui.ParseSVG(fmt.Appendf(nil,
+				`<svg viewBox="%g %g %g %g"><defs>%s</defs><use href="#gear"/></svg>`,
+				origin, origin, side, side, data))
+			if err != nil {
+				return fmt.Errorf("assets/backrun.svg#gear: %w", err)
+			}
+		}
 		offset := images.Len()
-		if err := png.Encode(&images, icon.Image(size, size, nil)); err != nil {
+		if err := png.Encode(&images, src.Image(size, size, nil)); err != nil {
 			return fmt.Errorf("encode %d px icon: %w", size, err)
 		}
 		// The one-byte dimension encodes 256 as zero. One plane, 32-bit RGBA.

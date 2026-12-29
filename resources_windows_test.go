@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"image"
+	"image/draw"
 	"image/png"
 	"os"
 	"testing"
@@ -35,6 +38,11 @@ func TestApplicationIcon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	gear, err := ui.ParseSVG(fmt.Appendf(nil,
+		`<svg viewBox="22 22 24 24"><defs>%s</defs><use href="#gear"/></svg>`, data))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// MyGo requests group 1. In the linked group, each entry ends in a
 	// two-byte RT_ICON resource ID instead of the ICO's four-byte offset.
@@ -50,8 +58,19 @@ func TestApplicationIcon(t *testing.T) {
 		}
 		id := windows.ResourceID(binary.LittleEndian.Uint16(entry[12:]))
 		got := resource(windows.RT_ICON, id)
+		var img *image.RGBA
+		switch size {
+		case 16, 20:
+			img = image.NewRGBA(image.Rect(0, 0, size, size))
+			draw.Draw(img, img.Bounds().Inset(1), gear.Image(size-2, size-2, nil), image.Point{}, draw.Src)
+			if img.RGBAAt(size/2, size/2).A == 0 {
+				t.Fatal("missing #gear in assets/backrun.svg")
+			}
+		default:
+			img = icon.Image(size, size, nil)
+		}
 		var want bytes.Buffer
-		if err := png.Encode(&want, icon.Image(size, size, nil)); err != nil {
+		if err := png.Encode(&want, img); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(got, want.Bytes()) {

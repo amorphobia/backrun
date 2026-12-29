@@ -2,6 +2,12 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-29 小尺寸图标和标题栏
+
+- 在 `b3db964` 基础上运行 `go generate .`，单独构建 `dist\icon\backrun.exe`，版本仍为 0.20.0。对照原 `dist\backrun.exe`，九档 PNG 中仅 16、20 px 发生变化。[资源测试](resources_windows_test.go) 独立渲染齿轮并补一圈透明像素，核对这两档图标，其余七档与完整 SVG 的渲染结果逐字节一致。
+- 在 Windows 11、96 DPI 下用隐藏的 MyGo 原生窗口对照。默认窗口类的大小图标共用 32 px 句柄。注册 [Backrun 临时修复](internal/desktop/caption_icon_windows.go) 后，用 `WM_GETICON(ICON_SMALL)` 和 `GetIconInfo` 核对主窗口和三次创建的模态窗口均为 16 px 纯齿轮，大图标不变。同 DPI 调整大小时句柄保持不变，窗口关闭后释放各自的小图标。
+- 在临时测试构建中模拟窗口 DPI 依次变为 120、144、192、96，调整窗口大小后分别读回 20、24、32、16 px，替换时旧句柄已释放。全量 Go 测试、`go vet ./...`、`go vet ./assets/generate.go` 和根包及桌面包的竞态检测通过。未在不同缩放的物理显示器之间拖动窗口，未在 Windows Server 上实测。
+
 ## 2026-12-29 0.20 结果码说明
 
 - 在 `570d891` 基础上执行 `go generate .` 并构建 `dist\0.20\backrun.exe`。最终 EXE 为 13,205,504 字节，SHA-256 为 `a73948053ba9b3b15152c16ff3a11e383a32b4526ad37d9f9ae236c4f80c0353`。中英文 `version` 均为 0.20.0。未替换 `dist\backrun.exe`，未启停既有任务。

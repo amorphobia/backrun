@@ -22,6 +22,7 @@ import (
 
 func Show() error {
 	mygo.App.SetMenu(nil)
+	defer mygo.App.OnWindowCreated(setCaptionIcon)()
 	mygo.App.WhenReady(func() {
 		m := newManager()
 		m.window = mygo.NewWindow(mygo.WindowOptions{
