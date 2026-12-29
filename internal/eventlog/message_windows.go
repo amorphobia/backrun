@@ -1,6 +1,7 @@
 package eventlog
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/amorphobia/backrun/internal/i18n"
+	"github.com/amorphobia/backrun/internal/resultcode"
 	"github.com/amorphobia/backrun/internal/version"
 )
 
@@ -133,6 +135,13 @@ func (e *Entry) localize(data string) bool {
 	key, text := m.format(e.ID, i18n.Text())
 	if key != rec.Key {
 		return false
+	}
+	// Only explicitly typed Windows errors have system meanings. A target's
+	// exit code can have the same number but an unrelated meaning.
+	if code := cmp.Or(rec.Args.Win32, rec.Args.HRESULT); code != nil {
+		if detail := resultcode.Windows(*code); detail != "" {
+			text += " " + detail
+		}
 	}
 	if e.Scope == "task" {
 		e.Name = rec.Name

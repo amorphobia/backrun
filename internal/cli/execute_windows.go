@@ -16,31 +16,36 @@ import (
 	"github.com/amorphobia/backrun/internal/eventlog"
 	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/logfile"
+	"github.com/amorphobia/backrun/internal/resultcode"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/winargs"
 )
 
 type summary struct {
-	Name       string  `json:"name"`
-	State      string  `json:"state"`
-	Autostart  bool    `json:"autostart"`
-	LastRun    string  `json:"lastRun,omitempty"`
-	LastResult *uint32 `json:"lastResult"`
+	Name              string  `json:"name"`
+	State             string  `json:"state"`
+	Autostart         bool    `json:"autostart"`
+	LastRun           string  `json:"lastRun,omitempty"`
+	LastResult        *uint32 `json:"lastResult"`
+	LastResultMessage *string `json:"lastResultMessage"`
 }
 
 func list(out io.Writer, tasks []scheduler.Task, asJSON bool) error {
-	items := make([]summary, 0, len(tasks))
-	for _, t := range tasks {
-		items = append(items, summary{t.Name, t.State, t.Config.Autostart, t.LastRun, t.LastResult})
-	}
 	if asJSON {
+		items := make([]summary, 0, len(tasks))
+		for _, t := range tasks {
+			items = append(items, summary{
+				Name: t.Name, State: t.State, Autostart: t.Config.Autostart, LastRun: t.LastRun,
+				LastResult: t.LastResult, LastResultMessage: resultcode.Describe(t.LastResult),
+			})
+		}
 		return json.NewEncoder(out).Encode(items)
 	}
 	if _, err := fmt.Fprintln(out, i18n.Text().CLIListHeader); err != nil {
 		return err
 	}
-	for _, t := range items {
-		if _, err := fmt.Fprintf(out, "%s\t%s\t%t\n", t.Name, t.State, t.Autostart); err != nil {
+	for _, t := range tasks {
+		if _, err := fmt.Fprintf(out, "%s\t%s\t%t\n", t.Name, t.State, t.Config.Autostart); err != nil {
 			return err
 		}
 	}

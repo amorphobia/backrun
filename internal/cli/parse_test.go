@@ -13,6 +13,7 @@ import (
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/eventlog"
+	"github.com/amorphobia/backrun/internal/resultcode"
 	"github.com/amorphobia/backrun/internal/scheduler"
 )
 
@@ -444,9 +445,13 @@ func TestListJSON(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 		t.Fatalf("expected only JSON on stdout, got %q: %v", out.String(), err)
 	}
+	message := resultcode.Describe(&code)
+	if message == nil || *message == "" {
+		t.Fatalf("expected Windows message for 0x%08X", code)
+	}
 	want := []map[string]any{
-		{"name": "测试 & A", "state": "Ready", "autostart": false, "lastResult": nil},
-		{"name": "B", "state": "Running", "autostart": true, "lastRun": "2026-12-24 10:00:00", "lastResult": float64(code)},
+		{"name": "测试 & A", "state": "Ready", "autostart": false, "lastResult": nil, "lastResultMessage": nil},
+		{"name": "B", "state": "Running", "autostart": true, "lastRun": "2026-12-24 10:00:00", "lastResult": float64(code), "lastResultMessage": *message},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("list = %#v, want %#v", got, want)

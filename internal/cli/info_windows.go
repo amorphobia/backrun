@@ -12,6 +12,7 @@ import (
 	"github.com/amorphobia/backrun/internal/core"
 	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/instance"
+	"github.com/amorphobia/backrun/internal/resultcode"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/winargs"
 )
@@ -19,13 +20,14 @@ import (
 // status exposes only scheduler state and live instance details, never the
 // target's command line, files or environment.
 type taskStatus struct {
-	Name           string            `json:"name"`
-	State          string            `json:"state"`
-	Autostart      bool              `json:"autostart"`
-	AutostartDelay string            `json:"autostartDelay"`
-	LastRun        *string           `json:"lastRun"`
-	LastResult     *uint32           `json:"lastResult"`
-	Runtime        *instance.Details `json:"runtime"`
+	Name              string            `json:"name"`
+	State             string            `json:"state"`
+	Autostart         bool              `json:"autostart"`
+	AutostartDelay    string            `json:"autostartDelay"`
+	LastRun           *string           `json:"lastRun"`
+	LastResult        *uint32           `json:"lastResult"`
+	LastResultMessage *string           `json:"lastResultMessage"`
+	Runtime           *instance.Details `json:"runtime"`
 }
 
 type taskInfo struct {
@@ -63,11 +65,8 @@ func describeStatus(t scheduler.Task) taskStatus {
 }
 
 func historyText(t scheduler.Task) (string, string) {
-	result := i18n.Text().CLIUnknown
-	if t.LastResult != nil {
-		result = fmt.Sprintf("%d (0x%08X)", *t.LastResult, *t.LastResult)
-	}
-	return cmp.Or(t.LastRun, i18n.Text().CLIUnknown), result
+	unknown := i18n.Text().CLIUnknown
+	return cmp.Or(t.LastRun, unknown), resultcode.Text(t.LastResult, unknown)
 }
 
 func argumentText(args []string) string {
@@ -156,6 +155,7 @@ func status(out io.Writer, t scheduler.Task, asJSON bool) error {
 	s := describeStatus(t)
 	s.Runtime = core.Runtime(t)
 	if asJSON {
+		s.LastResultMessage = resultcode.Describe(s.LastResult)
 		return json.NewEncoder(out).Encode(s)
 	}
 	last, result := historyText(t)
@@ -208,6 +208,7 @@ func info(out io.Writer, t scheduler.Task, asJSON bool) error {
 	item := describeTask(t)
 	item.Runtime = core.Runtime(t)
 	if asJSON {
+		item.LastResultMessage = resultcode.Describe(item.LastResult)
 		if item.Arguments == nil {
 			item.Arguments = []string{}
 		}

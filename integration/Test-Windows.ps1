@@ -210,6 +210,10 @@ function Test-T04([string] $Name) {
     $null = Invoke-CLI @('start', $Name)
     $seen = Wait-Observation $Name
     Wait-Ready $Name
+    $success = Invoke-CLI @('status', $Name, '-j') | ConvertFrom-Json
+    Assert-Result ($success.lastResult -eq 0 -and $success.lastResultMessage) 'Missing Windows success description'
+    $status = Invoke-CLI @('status', $Name)
+    Assert-Result (($status -split '\r?\n') -ccontains "上次结果`t$($success.lastResultMessage)(0x0)") 'Unexpected success result format'
     Assert-Result ((ConvertTo-Json -InputObject $seen.Arguments) -ceq (ConvertTo-Json -InputObject $extra)) 'Child received different arguments'
     Assert-Result ($seen.Directory -eq (Split-Path $helper)) 'Unexpected default working directory'
     Remove-Demo $Name
@@ -258,7 +262,8 @@ function Test-T06([string] $Name) {
     Assert-Result ($done.Millis -ge $child.Millis + 7950) 'Successor ran for less than 8s'
     Wait-Ready $Name 23
     $status = Invoke-CLI @('status', $Name.ToLowerInvariant())
-    Assert-Result ($status -match 'Ready' -and $status -match '23 \(0x00000017\)' -and $status -match '\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}') "Wrong CLI status: $status"
+    Assert-Result ($status -match 'Ready' -and $status -cmatch '(?m)^上次结果[ \t]+0x17\r?$' -and
+        $status -match '\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}') "Wrong CLI status: $status"
     Remove-Demo $Name
 }
 
@@ -406,6 +411,12 @@ function Test-T10([string] $Name) {
     } finally {
         $lock.Dispose()
     }
+    $status = Invoke-CLI @('status', $Name, '-j') | ConvertFrom-Json
+    $info = Invoke-CLI @('--lang', 'en', 'info', '-j', $Name) | ConvertFrom-Json
+    $listed = @(Invoke-CLI @('list', '-j') | ConvertFrom-Json | Where-Object name -eq $Name)
+    Assert-Result ($status.lastResult -eq 0xe0000068L -and $info.lastResult -eq $status.lastResult -and
+        $status.lastResultMessage -match '标准流重定向' -and $info.lastResultMessage -match 'stream redirection' -and
+        $listed.Count -eq 1 -and $listed[0].lastResultMessage -ceq $status.lastResultMessage) 'Missing supervisor result descriptions'
     Remove-Demo $Name
     try {
         $events = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 104; StartTime = $since } -ErrorAction Stop |
@@ -428,8 +439,9 @@ function Test-T10([string] $Name) {
     $history = @(Invoke-CLI @('events', $Name, '-j') | ConvertFrom-Json)
     $english = @(Invoke-CLI @('--lang', 'en', 'events', $Name, '-j') | ConvertFrom-Json)
     Assert-Result ($history.Count -eq 1 -and $history[0].id -eq 104 -and $history[0].level -eq 'error' -and
-        $history[0].message -match '打开 stdout 失败.*Win32 32' -and
-        "[$Name] $($english[0].message)" -ceq $message) 'Failed launch logged a start or lost the original event'
+        $history[0].message -match '打开 stdout 失败.*Win32 32\s+\S' -and $english.Count -eq 1 -and
+        "[$Name] $($english[0].message)".StartsWith("$message ", [StringComparison]::Ordinal) -and
+        $message.EndsWith('(Win32 32)')) 'Missing system description on read or modified original event'
     Write-Host "Application event 104: $message"
 }
 
@@ -549,7 +561,7 @@ function Test-T14([string] $Name) {
         $info.stdin -ceq 'NUL' -and $info.stdout -ceq 'NUL' -and $info.stderr -ceq 'NUL' -and
         $info.restart -ceq 'never' -and $info.restartDelay -ceq '5s' -and
         $info.stopMethod -ceq 'auto' -and $info.stopTimeout -ceq '10s') 'Missing default info settings'
-    Assert-Result ($null -eq $info.lastRun -and $null -eq $info.lastResult) "Unexpected history for a new task: $($info.lastRun), $($info.lastResult)"
+    Assert-Result ($null -eq $info.lastRun -and $null -eq $info.lastResult -and $null -eq $info.lastResultMessage) "Unexpected history for a new task: $($info.lastRun), $($info.lastResult)"
     foreach ($command in 'info', 'status') {
         $fresh = Invoke-CLI @($command, $Name)
         Assert-Result ($fresh -match '上次运行\s+未知' -and $fresh -match '上次结果\s+未知') "Unexpected $command history for a new task"
@@ -572,12 +584,12 @@ function Test-T14([string] $Name) {
         $info.stderr -ceq (Join-Path $scratch 'info.err')) 'info lost registered casing or saved settings'
     # Check the raw timestamp because ConvertFrom-Json can turn ISO strings into DateTime.
     Assert-Result ($json -cmatch '"lastRun"\s*:\s*"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"' -and
-        $info.lastResult -is [long] -and $info.lastResult -eq 23) 'Unexpected info history'
+        $info.lastResult -is [long] -and $info.lastResult -eq 23 -and $null -eq $info.lastResultMessage) 'Unexpected info history'
     $text = Invoke-CLI @('info', $Name)
     Assert-Result ($text -match '启动参数\s+' -and $text.Contains('"" "two words" a\"b "with space\\" 中文 --help') -and
-        $text -match '上次结果\s+23 \(0x00000017\)' -and $text.Contains($runner) -and $text.Contains("\Backrun\$Name")) 'Incomplete text info'
+        $text -cmatch '(?m)^上次结果[ \t]+0x17\r?$' -and $text.Contains($runner) -and $text.Contains("\Backrun\$Name")) 'Incomplete text info'
     $status = Invoke-CLI @('status', $Name)
-    Assert-Result ($status.Contains('23 (0x00000017)') -and !$status.Contains('two words')) 'status lost the result or exposed arguments'
+    Assert-Result ($status -cmatch '(?m)^上次结果[ \t]+0x17\r?$' -and !$status.Contains('two words')) 'status lost the result or exposed arguments'
     Remove-Demo $Name
     Assert-Result ((Invoke-CLI @('info', '-j', $Name) -Fail) -ceq '') 'Missing task produced JSON on stdout'
 }

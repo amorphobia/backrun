@@ -16,10 +16,15 @@ import (
 //go:embed locales/*/*.json
 var files embed.FS
 
+type catalog struct {
+	languageID uint32
+	messages   func() *Messages
+}
+
 var (
-	english = sync.OnceValue(func() *Messages { return load("en-US") })
-	chinese = sync.OnceValue(func() *Messages { return load("zh-CN") })
-	current atomic.Pointer[Messages]
+	english = catalog{0x0409, sync.OnceValue(func() *Messages { return load("en-US") })}
+	chinese = catalog{0x0804, sync.OnceValue(func() *Messages { return load("zh-CN") })}
+	current atomic.Pointer[catalog]
 )
 
 func load(locale string) *Messages {
@@ -41,24 +46,29 @@ func load(locale string) *Messages {
 }
 
 // English is also the invariant original text of new Windows events.
-func English() *Messages { return english() }
+func English() *Messages { return english.messages() }
 
-// Text returns a read-only catalog. The entry point sets the locale before
-// using any component. Direct package calls retain the original Chinese UI.
-func Text() *Messages {
+// Direct package calls retain the original Chinese UI until Set is called.
+func selected() *catalog {
 	if m := current.Load(); m != nil {
 		return m
 	}
-	return chinese()
+	return &chinese
 }
+
+// Text returns the selected read-only catalog.
+func Text() *Messages { return selected().messages() }
+
+// LanguageID returns the Windows LANGID for the selected catalog.
+func LanguageID() uint32 { return selected().languageID }
 
 // Set selects a resolved locale once at startup.
 func Set(locale string) {
 	switch locale {
 	case "zh-CN":
-		current.Store(chinese())
+		current.Store(&chinese)
 	case "en-US":
-		current.Store(english())
+		current.Store(&english)
 	default:
 		panic("unsupported locale " + locale)
 	}

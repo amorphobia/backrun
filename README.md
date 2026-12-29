@@ -60,7 +60,7 @@ $env:BACKRUN_LANG = 'zh-CN'
 backrun info demo
 ```
 
-语言选择只影响当前 Backrun 进程。它不会写入任务配置，也不会改变 Windows 的语言偏好。命令名、选项、配置键、`get` 的原始值、XML、JSON 字段名和枚举值保持一致。JSON 中供人阅读的 `message` 会随语言变化，脚本应使用事件 ID、状态、级别或检查项键判断。Windows 原生对话框和系统返回的错误详情可能沿用系统语言。
+语言选择只影响当前 Backrun 进程。它不会写入任务配置，也不会改变 Windows 的语言偏好。命令名、选项、配置键、`get` 的原始值、XML、JSON 字段名和枚举值保持一致。JSON 中供人阅读的 `message` 和 `lastResultMessage` 会随语言变化，脚本应使用事件 ID、状态、结果码、级别或检查项键判断。Windows 原生对话框和系统返回的错误详情可能沿用系统语言。
 
 ## 图形界面
 
@@ -188,6 +188,21 @@ $task.arguments
 - `info -j` 的 `environment` 为规则数组，例如 `[{"name":"MODE","action":"set","value":"prod"}]`。`set` 和 `expand` 的 `value` 是字符串，`unset` 的 `value` 为 `null`。没有规则时数组为 `[]`。
 - `lastRun` 使用本地时间，例如 `2026-12-25T09:30:00`。`lastResult` 为无符号整数。无法取得的历史信息在文本中显示“未知”，在 JSON 中为 `null`。
 
+### 上次结果
+
+`status`、`info` 和 GUI 概览显示任务计划程序记录的上次结果。说明后面用括号标出十六进制结果码，省略前导零。以下是两次运行的示例。
+
+```text
+上次结果    任务的最后一次运行被用户终止。(0x41306)
+上次结果    操作成功完成。(0x0)
+```
+
+Backrun 向 Windows 查询成功码、任务计划程序状态码、失败 HRESULT 和常见 NTSTATUS 的说明。优先使用 Backrun 当前界面语言，缺少相应资源时由 Windows 选择可用语言。四种[监管器失败码](#退出码和事件日志)由 Backrun 自行解释。
+
+上次结果也可能是目标程序自行定义的退出码。没有可靠说明时只显示十六进制数值，例如退出码 `23` 显示为 `0x17`。任务计划程序没有单独标记结果来源，程序若恰好返回与系统或监管器相同的特殊代码，说明仅供参考。
+
+`list -j`、`status -j` 和 `info -j` 的 `lastResultMessage` 仅含说明文字。没有运行记录、无法识别或系统消息需要额外参数时，该字段为 `null`。脚本请使用 `lastResult` 的数值。
+
 ### 当前运行实例
 
 ```powershell
@@ -197,7 +212,7 @@ $status.state
 $status.runtime
 ```
 
-`status -j` 输出单个对象，包含 `name`、`state`、`autostart`、`autostartDelay`、`lastRun`、`lastResult` 和 `runtime`，不含目标程序的启动参数或环境变量。`info -j` 提供相同的字段。调度器的 `state` 为 `Running` 时，可以通过 `runtime.phase` 区分以下阶段。
+`status -j` 输出单个对象，包含 `name`、`state`、`autostart`、`autostartDelay`、`lastRun`、`lastResult`、`lastResultMessage` 和 `runtime`，不含目标程序的启动参数或环境变量。`info -j` 提供相同的字段。调度器的 `state` 为 `Running` 时，可以通过 `runtime.phase` 区分以下阶段。
 
 | 阶段 | 含义 |
 |---|---|
@@ -608,6 +623,8 @@ CLI 优先使用当前终端的 `EDITOR`，支持带参数的命令，如 `$env:
 ```
 
 `events` 和 GUI 在读取时用所选语言显示同一条记录，无需重启任务。旧版 Backrun 仍能读取第一条原文。旧事件只保留原来的语言，结构化数据损坏或版本和消息标识无法识别时也会显示原文。Windows 事件中的参数不含目标程序的启动参数或环境变量值。
+
+从 0.20 起，读取结构化事件时，Backrun 会为明确记录为 Win32 或 HRESULT 的错误码附上可用的 Windows 说明。`events -j` 的 `message` 也包含此说明。目标进程的退出码不作系统错误解释。此操作不会改写 Windows 事件日志。
 
 ## 下载与自动发布
 

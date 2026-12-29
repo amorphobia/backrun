@@ -9,6 +9,7 @@ import (
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/instance"
+	"github.com/amorphobia/backrun/internal/resultcode"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/egoist/mygo/ui"
 )
@@ -458,11 +459,7 @@ func (m *manager) overview(c *ui.Context, task scheduler.Task) {
 	property(c, msg.GUIStopPolicy, stopSummary(cfg))
 	ui.Divider(c)
 	property(c, msg.GUILastRun, cmp.Or(task.LastRun, msg.GUIUnknown))
-	result := msg.GUIUnknown
-	if task.LastResult != nil {
-		result = fmt.Sprintf("%d (0x%08X)", *task.LastResult, *task.LastResult)
-	}
-	property(c, msg.GUILastResult, result)
+	property(c, msg.GUILastResult, resultcode.Text(task.LastResult, msg.GUIUnknown))
 	property(c, msg.GUISupervisor, task.Command)
 }
 

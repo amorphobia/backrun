@@ -11,7 +11,7 @@ import (
 
 // Tagged builds set Number with the same linker flag for the resource
 // generator and the executable. Local and master builds use this default.
-var Number = "0.19.0"
+var Number = "0.20.0"
 
 // ExecutableSHA256 returns a read-only digest of the entire EXE, or nil if
 // unavailable. A running process keeps its identity across on-disk updates.

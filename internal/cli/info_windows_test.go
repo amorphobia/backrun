@@ -39,7 +39,8 @@ func TestInfoDefaults(t *testing.T) {
 		"stdin":       "NUL", "stdout": "NUL", "stderr": "NUL", "restart": "never", "restartDelay": "5s",
 		"restartMaxDelay": "", "restartLimit": float64(0), "restartResetAfter": "1m",
 		"stopMethod": "auto", "stopTimeout": "10s",
-		"lastRun": nil, "lastResult": nil, "supervisor": "D:\\Tools\\backrun.exe", "taskPath": "\\Backrun\\服务 A",
+		"lastRun": nil, "lastResult": nil, "lastResultMessage": nil,
+		"supervisor": "D:\\Tools\\backrun.exe", "taskPath": "\\Backrun\\服务 A",
 		"runtime": nil,
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -116,7 +117,7 @@ func TestInfoSavedSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := out.String()
-	for _, s := range []string{"\"第一行\\n第二行\"", "3758096488 (0xE0000068)", "D:\\tools\\old.exe", "on-failure", "5000ms",
+	for _, s := range []string{"\"第一行\\n第二行\"", "D:\\tools\\old.exe", "on-failure", "5000ms",
 		"登录自启    开启，延迟 30 秒", "最大延迟    60s", "重启上限    5 次", "稳定时长    2m",
 		"停止方式    force", "停止超时    12000ms（直接终止时不使用）"} {
 		if !strings.Contains(text, s) {
@@ -146,6 +147,32 @@ func TestInfoSavedSettings(t *testing.T) {
 		got.LastResult == nil || *got.LastResult != code {
 		t.Fatalf("unexpected info: %s", out.String())
 	}
+	if got.LastResultMessage == nil || *got.LastResultMessage == "" || !strings.Contains(text, "上次结果    "+*got.LastResultMessage+"(0xE0000068)\n") {
+		t.Fatalf("missing Backrun failure description in info: %q, %s", text, out.String())
+	}
+}
+
+func TestStatusSchedulerResult(t *testing.T) {
+	code := uint32(windows.SCHED_S_TASK_TERMINATED)
+	task := scheduler.Task{State: "Ready", LastResult: &code}
+	var out bytes.Buffer
+	if err := status(&out, task, true); err != nil {
+		t.Fatal(err)
+	}
+	var got taskStatus
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.LastResult == nil || *got.LastResult != code || got.LastResultMessage == nil || *got.LastResultMessage == "" {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	if err := status(&out, task, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "上次结果\t"+*got.LastResultMessage+"(0x41306)\n") {
+		t.Fatal(out.String())
+	}
 }
 
 func TestStatusWithoutSnapshot(t *testing.T) {
@@ -165,7 +192,7 @@ func TestStatusWithoutSnapshot(t *testing.T) {
 	}
 	want := map[string]any{
 		"name": task.Name, "state": "Running", "autostart": false, "autostartDelay": "1m30s",
-		"lastRun": "2026-12-25T09:30:00", "lastResult": float64(23), "runtime": nil,
+		"lastRun": "2026-12-25T09:30:00", "lastResult": float64(23), "lastResultMessage": nil, "runtime": nil,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("status returned %+v, want %+v", got, want)
@@ -177,7 +204,7 @@ func TestStatusWithoutSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := out.String()
-		if strings.Contains(text, "private") || !strings.Contains(text, "上次结果\t23 (0x00000017)") ||
+		if strings.Contains(text, "private") || !strings.Contains(text, "上次结果\t0x17\n") ||
 			!strings.Contains(text, "登录自启\t关闭，保留延迟 1 分钟 30 秒") ||
 			strings.Contains(text, "配置状态\t未知") != task.Active() ||
 			strings.Contains(text, "运行实例\t未知") != task.Active() {

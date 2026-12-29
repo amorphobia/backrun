@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/amorphobia/backrun/internal/i18n"
+	"github.com/amorphobia/backrun/internal/resultcode"
 	"golang.org/x/sys/windows"
 )
 
@@ -94,6 +95,45 @@ func TestLocalizeEventsOnRead(t *testing.T) {
 	}
 }
 
+func TestSystemErrorDetailOnRead(t *testing.T) {
+	defer i18n.Set("zh-CN")
+	for _, tc := range []struct {
+		id   uint32
+		m    Message
+		code uint32 // zero when no system message should be added
+	}{
+		{Stream, Failure("stdout", windows.ERROR_SHARING_VIOLATION), 32},
+		{GUIFailed, GUIFailure("read-tasks", comFailure{}), 0x80070005},
+		{CLIFailed, Program("CLI import", 1, windows.ERROR_FILE_NOT_FOUND), 2},
+		{Process, Failure("CreateProcessW", windows.Errno(0xE0ABCDEF)), 0},
+		{Config, Failure("environment", nil), 0},
+		{Exit, ExitCode(2), 0},
+		{Restart, Retry(32, 1, time.Second), 0},
+	} {
+		if tc.id < 400 {
+			tc.m.Name = "demo"
+		}
+		raw, data, err := tc.m.insertions(tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, locale := range []string{"en-US", "zh-CN"} {
+			i18n.Set(locale)
+			want := strings.TrimPrefix(tc.m.Text(tc.id), "[demo] ")
+			if tc.code != 0 {
+				detail := resultcode.Windows(tc.code)
+				if detail == "" {
+					t.Fatalf("no system description for %#x (%s)", tc.code, locale)
+				}
+				want += " " + detail
+			}
+			if got := readInsertions(t, tc.id, raw, data); got.Message != want {
+				t.Errorf("event %d (%s): got %q, want %q", tc.id, locale, got.Message, want)
+			}
+		}
+	}
+}
+
 func TestFallbackToOriginalInsertion(t *testing.T) {
 	const original = "[测试] First insertion"
 	const data = `{"v":1,"name":"测试","key":"exit","args":{"code":22}}`
@@ -109,6 +149,7 @@ func TestFallbackToOriginalInsertion(t *testing.T) {
 		strings.Replace(data, "22", `"secret"`, 1),
 		strings.Replace(data, "22", `22,"extra":1`, 1),
 		strings.Replace(data, "22", `22,"stage":"stdout"`, 1),
+		strings.Replace(data, "22", `22,"win32":2`, 1),
 	} {
 		if got := readInsertions(t, Exit, original, bad); got.Name != "测试" || got.Message != "First insertion" {
 			t.Errorf("accepted %q: %+v", bad, got)

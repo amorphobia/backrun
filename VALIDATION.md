@@ -2,6 +2,14 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-29 0.20 结果码说明
+
+- 在 `570d891` 基础上执行 `go generate .` 并构建 `dist\0.20\backrun.exe`。最终 EXE 为 13,205,504 字节，SHA-256 为 `a73948053ba9b3b15152c16ff3a11e383a32b4526ad37d9f9ae236c4f80c0353`。中英文 `version` 均为 0.20.0。未替换 `dist\backrun.exe`，未启停既有任务。
+- 全量 Go 测试、全量竞态检测、`go vet ./...` 和 `go vet ./assets/generate.go` 通过。按本机 Windows 资源核对中英文任务计划程序结果、Win32 和 HRESULT 说明，验证语言回退、NTSTATUS、四个监管器失败码和未知值。MyGo 离线测试验证概览刷新后会清除旧说明。
+- Windows 11 普通账户下，[T04、T10、T14、T20、T21、T22、T30](integration/Test-Windows.ps1) 通过。T04 确认成功码有文字，T14 确认无历史和程序退出码 23 的说明为 null。T22 首次读取临时观测文件时遇到共享冲突，重跑通过。
+- T10 触发标准输出文件占用，核对 `list`、`status` 和 `info` 的监管器结果 `0xE0000068` 及说明。Windows 事件 104 的原文和结构化参数保持原格式，分别用中英文读取时附上 Win32 32 的系统说明。未在 Windows Server 上实测。
+- 改为任务计划程序的显示格式后，全量 Go 测试、`go vet ./...`、resultcode、desktop 和 cli 竞态检测以及 T04、T06、T10、T14 通过。核对上次结果中的 `(0x41306)` 和 `(0x0)` 紧跟中文说明，退出码 23 仅显示 `0x17`，JSON 保留数值 23。
+
 ## 2026-12-29 0.19 新建分体按钮
 
 - 在 `e9833b6` 基础上执行 `go generate .`，独立构建 `dist\0.19\backrun.exe`。EXE 为 13,228,032 字节，SHA-256 为 `3464c7a8b3190a7dcfcc219de0d226d9e82efd80b339ecb5471d60a00845fdcc`。中英文 `version` 输出均为 0.19.0，未替换 `dist\backrun.exe`。

@@ -9,6 +9,7 @@ import (
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
 	"github.com/amorphobia/backrun/internal/instance"
+	"github.com/amorphobia/backrun/internal/resultcode"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/egoist/mygo/ui"
 )
@@ -58,6 +59,27 @@ func TestManagerSelection(t *testing.T) {
 	m.setTasks(nil, "")
 	if m.selected != -1 || m.current().Name != "" {
 		t.Fatal("stale selection in empty list")
+	}
+}
+
+func TestOverviewLastResult(t *testing.T) {
+	m := newManager()
+	task := exampleTasks()[1]
+	tt := ui.NewTester(func(c *ui.Context) { applyTheme(c, true); m.content(c) }, 850, 510)
+	code := uint32(0xE0000068)
+	task.LastResult = &code
+	m.setTasks([]scheduler.Task{task}, "")
+	tt.Frame()
+	message := resultcode.Describe(&code)
+	if message == nil || !tt.HasText(*message+"(0xE0000068)") {
+		t.Fatal(tt.Texts())
+	}
+	// A refresh can change the result without changing the task definition.
+	task.LastResult = new(uint32(23))
+	m.setTasks([]scheduler.Task{task}, "")
+	tt.Frame()
+	if !tt.HasText("0x17") || tt.HasText(*message) {
+		t.Fatal(tt.Texts())
 	}
 }
 

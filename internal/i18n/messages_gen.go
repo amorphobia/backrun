@@ -152,6 +152,11 @@ type Messages struct {
 	AppRestartLimitInvalid        string
 	AppRestartPolicyInvalid       string
 	AppRestartResetInvalid        string
+	AppResultConfig               string
+	AppResultFormat               string
+	AppResultJob                  string
+	AppResultProcess              string
+	AppResultStream               string
 	AppRevisionUnknown            string
 	AppRuntimeUnavailable         string
 	AppSecondsSuffix              string
