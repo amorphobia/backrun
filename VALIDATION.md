@@ -2,6 +2,19 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-29 监管器共享内存扩容
+
+- 每个监管器使用 4 KiB 共享内存，名称保留 `v1`，不支持与 1 KiB 版本混用。基于 `0e4bcc6` 加本次修改执行 `go generate .` 并构建，版本为 `0.17.0`，EXE 为 12,846,592 字节，SHA-256 为 `5201048d92e3fefcbb166f670419422d86318b18c0d95b68f33a046ee71d4152`。
+- `TestSnapshotPageCapacity` 验证 4092 字节的快照和 4 字节 CRC32 能完整写入并回读。快照再增加 1 字节后，查询端无法读到过期数据。全量 Go 测试、`go vet ./...`、`go vet ./assets/generate.go` 和 instance 竞态检测通过。
+- 普通账户下的 [T22、T23、T27](integration/Test-Windows.ps1) 使用独立的临时任务，验证运行实例、配置和版本比较、自动重启及全部检查。未对既有任务执行停机切换。
+
+## 2026-12-29 监管器构建指纹（扩容前）
+
+- 基于 `0e4bcc6` 加本次修改执行 `go generate .` 并构建，版本沿用 `0.17.0`。EXE 为 12,846,592 字节，SHA-256 为 `8569cde462eafaffb1efedf7a66038640225d0f3d7791b3b2150c99fdbb15e98`。
+- 全量 Go 测试、`go vet ./...`、`go vet ./assets/generate.go` 及 instance、cli、desktop 竞态检测通过。测试用完整 EXE 校验共享内存中的指纹，覆盖指纹缺失、长度错误和缺少提交号的情况。使用最大计数、长延迟和带时区的时间戳验证快照仍能装入原有 1 KiB 共享内存页。
+- [T02](scripts/Test-Terminal.ps1) 验证三个终端、程序版本及 22 个子命令的帮助。普通账户下的 [T22、T23、T27](integration/Test-Windows.ps1) 通过。带有未提交修改的构建及其异地副本均返回 `same`。在副本末尾追加 3 字节，`version` 输出不变，比较结果为 `different`。全部检查保留待生效配置提示，未对同一构建产生版本提示。
+- 更新本地 EXE 前后，5 个既有监管器的 PID 和启动时间均未变化。新版按旧版监管器的 Git 构建信息回退比较，5 个实例均为 `different`。
+
 ## 2026-12-28 0.17 登录自启延迟
 
 - 基于 `227b842` 执行 `go generate .` 并构建。CLI 和 Windows 文件版本均为 `0.17.0`。文件大小为 12,840,448 字节，SHA-256 为 `55b92273326398d2d3ed243c5f7a3afc91ced92fbab814bc77b503a3831fbcdf`。更新程序文件后，原有的 4 个 Backrun 实例均继续运行。

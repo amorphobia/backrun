@@ -25,7 +25,8 @@ const (
 	VersionUnknown   = "unknown"
 )
 
-type Details struct {
+// Runtime holds the public fields shared by the supervisor and its readers.
+type Runtime struct {
 	Phase               string     `json:"phase"`
 	SupervisorPID       uint32     `json:"supervisorPid"`
 	Version             string     `json:"version"`
@@ -39,7 +40,10 @@ type Details struct {
 	ConsecutiveRestarts *uint64    `json:"consecutiveRestarts,omitempty"`
 	RestartLimit        *uint64    `json:"restartLimit,omitempty"`
 	RestartDelay        string     `json:"restartDelay,omitempty"`
+}
 
+type Details struct {
+	Runtime
 	// These fields are computed by the reader against its own copy of
 	// the saved task and its own build, never taken from the supervisor.
 	ConfigState  string   `json:"configState,omitempty"`
@@ -89,14 +93,14 @@ func (d *Details) ConfigText() string {
 	return "未知"
 }
 
-func currentBuild() Details {
+func currentBuild() Runtime {
 	revision, modified := version.Revision()
-	return Details{Version: version.Number, Revision: revision, Modified: modified}
+	return Runtime{Version: version.Number, Revision: revision, Modified: modified}
 }
 
 func CurrentBuildText() string { return currentBuild().BuildText() }
 
-func (d Details) compareVersion(current Details) string {
+func (d Runtime) compareMetadata(current Runtime) string {
 	switch {
 	case d.Version != current.Version:
 		return VersionDifferent
@@ -124,15 +128,15 @@ func (d Details) PhaseText() string {
 	return "未知"
 }
 
-func (d Details) BuildText() string {
+func (d Runtime) BuildText() string {
 	revision := d.Revision
 	if revision == "" {
 		revision = "提交未知"
 	} else if len(revision) > 7 {
 		revision = revision[:7]
 	}
-	if d.Modified {
-		revision += "，构建时有未提交的改动"
+	if d.Revision != "" && d.Modified {
+		revision += "-dirty"
 	}
 	return fmt.Sprintf("%s (%s)", d.Version, revision)
 }

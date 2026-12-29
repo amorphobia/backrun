@@ -210,7 +210,7 @@ func TestInfoAndStatusRuntime(t *testing.T) {
 				t.Fatal(err)
 			}
 			d := got.Runtime
-			if d == nil || got.State != "Running" || d.Phase != phase || d.SupervisorPID != uint32(os.Getpid()) ||
+			if d == nil || d.VersionState != instance.VersionSame || got.State != "Running" || d.Phase != phase || d.SupervisorPID != uint32(os.Getpid()) ||
 				d.ConfigState != instance.ConfigPending || !slices.Equal(d.ChangedKeys, []string{"arguments", "env"}) ||
 				d.ConsecutiveText() != "0 / 5 次" || (d.RestartDelay == "5s") != (phase == instance.Waiting) ||
 				(d.ProcessPID != nil) != (phase == instance.Running) || (d.NextRestartAt != nil) != (phase == instance.Waiting) {
@@ -236,7 +236,7 @@ func TestInfoAndStatusRuntime(t *testing.T) {
 
 func TestRuntimeTextLegacyRestart(t *testing.T) {
 	next := time.Now().Add(time.Minute)
-	d := &instance.Details{Phase: instance.Waiting, RestartCount: 7, NextRestartAt: &next}
+	d := &instance.Details{Runtime: instance.Runtime{Phase: instance.Waiting, RestartCount: 7, NextRestartAt: &next}}
 	text := runtimeText(scheduler.Task{}, d, "\t")
 	if !strings.Contains(text, "自动重启\t7 次") || !strings.Contains(text, "下次重启") ||
 		strings.Contains(text, "连续重启") || strings.Contains(text, "本次延迟") {

@@ -72,7 +72,7 @@ func fingerprints(c config.Config) []byte {
 }
 
 // The three numeric retry settings are carried separately to preserve
-// the configV1 layout and stay within the existing one-KiB shared page.
+// the configV1 field order.
 type retrySettings struct {
 	maxDelay   time.Duration
 	limit      uint64
@@ -83,7 +83,7 @@ func retryConfig(c config.Config) retrySettings {
 	return retrySettings{c.MaxDelay(), c.Limit(), c.ResetAfter()}
 }
 
-// A nil slice means that comparison was unavailable, including on 0.11.
+// A nil slice means that comparison was unavailable.
 // An empty, non-nil slice means that every process setting matches.
 func changes(before []byte, retry retrySettings, saved config.Config) []string {
 	after := fingerprints(saved)

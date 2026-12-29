@@ -11,13 +11,15 @@ import (
 	"unsafe"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/version"
 	"golang.org/x/sys/windows"
 )
 
 // A pagefile-backed mapping lives only while there are handles or views.
 // Local works without SeCreateGlobalPrivilege. The scheduler's lifetime lock
 // ensures one writer. Readers never hold a lock that could stall supervision.
-const pageSize = 1024
+// All v1 readers and writers must agree on the size, including CRC padding.
+const pageSize = 4 * 1024
 
 var openMapping = windows.NewLazySystemDLL("kernel32.dll").NewProc("OpenFileMappingW")
 
@@ -32,8 +34,9 @@ func identity(name string) (*windows.SID, *uint16, error) {
 }
 
 type snapshot struct {
-	Details
+	Runtime
 	Created      int64         // Supervisor creation time distinguishes reused PIDs.
+	ExeSHA256    []byte        `json:"sha256,omitempty"`
 	Fingerprints []byte        `json:"configV1,omitempty"`
 	MaxDelay     time.Duration `json:"cap,omitempty"`
 	ResetAfter   time.Duration `json:"stable,omitempty"`
@@ -87,7 +90,8 @@ func Publish(name string, cfg config.Config) *Publisher {
 		return nil
 	}
 	p := &Publisher{handle: h, view: view}
-	p.data.Details = currentBuild()
+	p.data.Runtime = currentBuild()
+	p.data.ExeSHA256 = version.ExecutableSHA256()
 	p.data.Created = created(windows.CurrentProcess())
 	p.data.SupervisorPID = windows.GetCurrentProcessId()
 	p.data.Fingerprints = fingerprints(cfg)
@@ -172,22 +176,33 @@ func Read(name string, saved config.Config) *Details {
 	if s == nil {
 		return nil
 	}
-	s.VersionState = s.compareVersion(currentBuild())
-	// 0.12 knew only fixed delay and unlimited restarts.
+	d := &Details{Runtime: s.Runtime, VersionState: s.versionState(version.ExecutableSHA256())}
+	// Missing retry counters imply fixed delay and unlimited restarts.
 	retry := retryConfig(config.Config{})
 	if s.RestartLimit != nil {
 		retry = retrySettings{s.MaxDelay, *s.RestartLimit, s.ResetAfter}
 	}
-	s.ChangedKeys = changes(s.Fingerprints, retry, saved)
+	d.ChangedKeys = changes(s.Fingerprints, retry, saved)
 	switch {
-	case s.ChangedKeys == nil:
-		s.ConfigState = ConfigUnknown
-	case len(s.ChangedKeys) == 0:
-		s.ConfigState = ConfigApplied
+	case d.ChangedKeys == nil:
+		d.ConfigState = ConfigUnknown
+	case len(d.ChangedKeys) == 0:
+		d.ConfigState = ConfigApplied
 	default:
-		s.ConfigState = ConfigPending
+		d.ConfigState = ConfigPending
 	}
-	return &s.Details
+	return d
+}
+
+func (s *snapshot) versionState(local []byte) string {
+	if len(s.ExeSHA256) != sha256.Size || len(local) != sha256.Size {
+		// Without both fingerprints, compare the available build metadata.
+		return s.compareMetadata(currentBuild())
+	}
+	if bytes.Equal(s.ExeSHA256, local) {
+		return VersionSame
+	}
+	return VersionDifferent
 }
 
 // Release the mapping before parsing the data or checking process lifetime.

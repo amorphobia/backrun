@@ -55,8 +55,8 @@ func TestProcessSettings(t *testing.T) {
 	}
 }
 
-func TestBuildComparison(t *testing.T) {
-	current := Details{Version: "0.12.0", Revision: "1234567a"}
+func TestBuildMetadataComparison(t *testing.T) {
+	current := Runtime{Version: "0.12.0", Revision: "1234567a"}
 	for _, tc := range []struct {
 		version, revision string
 		modified          bool
@@ -68,13 +68,13 @@ func TestBuildComparison(t *testing.T) {
 		{"0.11.0", "", false, VersionDifferent},
 		{"0.12.0", "", false, VersionUnknown},
 	} {
-		other := Details{Version: tc.version, Revision: tc.revision, Modified: tc.modified}
-		if got := other.compareVersion(current); got != tc.want || current.compareVersion(other) != tc.want {
+		other := Runtime{Version: tc.version, Revision: tc.revision, Modified: tc.modified}
+		if got := other.compareMetadata(current); got != tc.want || current.compareMetadata(other) != tc.want {
 			t.Errorf("%+v: got %s, want %s", tc, got, tc.want)
 		}
 	}
 	current.Modified = true
-	if current.compareVersion(current) != VersionUnknown {
+	if current.compareMetadata(current) != VersionUnknown {
 		t.Fatal("same dirty revision cannot confirm identical builds")
 	}
 }

@@ -2,6 +2,7 @@ package instance
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -34,7 +35,7 @@ func TestLiveDetails(t *testing.T) {
 	}
 	p.Started(12, time.Now(), 0)
 	d := Read(name, cfg)
-	if d == nil || d.Phase != Running || d.SupervisorPID != uint32(os.Getpid()) || d.ProcessPID == nil || *d.ProcessPID != 12 ||
+	if d == nil || d.VersionState != VersionSame || d.Phase != Running || d.SupervisorPID != uint32(os.Getpid()) || d.ProcessPID == nil || *d.ProcessPID != 12 ||
 		d.RestartCount != 0 || d.Version != version.Number || d.NextRestartAt != nil || d.StartedAt.IsZero() || d.UptimeSeconds < 0 {
 		t.Fatalf("running: %+v", d)
 	}
@@ -143,7 +144,7 @@ func TestLiveRetryState(t *testing.T) {
 		t.Fatalf("stable handoff: %+v", d)
 	}
 
-	// 0.12 provides configV1 without retry counters or limits.
+	// A snapshot may include configV1 without retry counters or limits.
 	p.data.RestartLimit, p.data.ConsecutiveRestarts = nil, nil
 	p.data.MaxDelay, p.data.ResetAfter = 0, 0
 	p.send()
@@ -158,12 +159,87 @@ func TestLiveRetryState(t *testing.T) {
 	}
 }
 
+func TestExecutableFingerprint(t *testing.T) {
+	path, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := sha256.Sum256(data)
+	name := fmt.Sprintf("%d-%s", os.Getpid(), t.Name())
+	cfg := config.Config{Executable: `C:\test.exe`}
+	p := Publish(name, cfg)
+	if p == nil {
+		t.Fatal("could not create mapping")
+	}
+	defer p.Close()
+	p.Started(12, time.Now(), 0)
+	if !bytes.Equal(p.data.ExeSHA256, want[:]) {
+		t.Fatal("supervisor did not publish the complete EXE digest")
+	}
+	check := func(state string) {
+		t.Helper()
+		p.send()
+		d := Read(name, cfg)
+		if d == nil || d.VersionState != state || d.ConfigState != ConfigApplied {
+			t.Fatalf("expected %s with applied configuration, got %+v", state, d)
+		}
+	}
+	// A missing revision would be inconclusive without the digest.
+	p.data.Revision = ""
+	check(VersionSame)
+	if p.data.versionState(nil) != VersionUnknown {
+		t.Fatal("missing local digest did not fall back to metadata")
+	}
+	want[0] ^= 1
+	p.data.ExeSHA256 = want[:]
+	check(VersionDifferent)
+	p.data.ExeSHA256 = nil
+	check(VersionUnknown)
+	p.data.ExeSHA256 = []byte{1, 2, 3}
+	check(VersionUnknown)
+	p.data.ExeSHA256 = nil
+	p.data.Version += "-older"
+	check(VersionDifferent)
+}
+
+func TestSnapshotPageCapacity(t *testing.T) {
+	name := fmt.Sprintf("%d-%s", os.Getpid(), t.Name())
+	cfg := config.Config{Executable: `C:\test.exe`}
+	p := Publish(name, cfg)
+	if p == nil {
+		t.Fatal("could not create mapping")
+	}
+	defer p.Close()
+	p.Started(12, time.Now(), 0)
+	// Fill the entire 4 KiB page except for the CRC32 header.
+	const capacity = 4096 - 4
+	payload, err := json.Marshal(p.data)
+	if err != nil || len(payload) > capacity {
+		t.Fatalf("initial payload uses %d bytes: %v", len(payload), err)
+	}
+	p.data.Revision += strings.Repeat("a", capacity-len(payload))
+	p.send()
+	if d := Read(name, cfg); d == nil || d.Revision != p.data.Revision {
+		t.Fatal("full 4 KiB snapshot did not round-trip")
+	}
+	p.data.Revision += "a"
+	p.send()
+	if Read(name, cfg) != nil {
+		t.Fatal("oversized snapshot left stale data available")
+	}
+}
+
 func TestRetrySnapshotFits(t *testing.T) {
-	// Keep even large counters and long delays readable by a 0.12 reader.
-	now := time.Now()
+	// Include large counters, long delays and the full executable digest.
+	now := time.Date(2026, 12, 29, 10, 0, 0, 123456789, time.FixedZone("UTC+8", 8*3600))
 	delay := time.Duration(math.MaxInt64)
 	s := snapshot{Created: now.UnixNano(), Fingerprints: fingerprints(config.Config{}), MaxDelay: delay, ResetAfter: delay}
-	s.Details = Details{
+	s.ExeSHA256 = make([]byte, sha256.Size)
+	s.Runtime = Runtime{
 		Phase: Waiting, SupervisorPID: math.MaxUint32, StartedAt: now, UptimeSeconds: math.MaxInt64 / 1_000_000_000,
 		Version: "65535.65535.65535", Revision: strings.Repeat("a", 64), RestartCount: math.MaxUint64,
 		NextRestartAt: new(now.Add(delay)), ConsecutiveRestarts: new(uint64(math.MaxUint64)),
@@ -189,7 +265,7 @@ func TestConfigSnapshot(t *testing.T) {
 	if !readPage(name, &page) || bytes.Contains(page[:], []byte("private")) || bytes.Contains(page[:], []byte("PRIVATE_VAR")) {
 		t.Fatal("missing snapshot or raw configuration in shared memory")
 	}
-	// Simulate a 0.11 reader, which ignores new fields in the original page.
+	// Basic instance fields remain at the top level of the JSON payload.
 	var previous struct {
 		Phase   string `json:"phase"`
 		Created int64
@@ -207,17 +283,18 @@ func TestConfigSnapshot(t *testing.T) {
 			t.Fatalf("lost startup configuration: %+v", d)
 		}
 		data, err := json.Marshal(d)
-		if err != nil || bytes.Contains(data, []byte("configV1")) || bytes.Contains(data, []byte("private")) {
-			t.Fatal("configuration digests or values appeared in public details", err)
+		if err != nil || bytes.Contains(data, []byte("configV1")) || bytes.Contains(data, []byte("sha256")) || bytes.Contains(data, []byte("private")) {
+			t.Fatal("digests or private values appeared in public details", err)
 		}
 		d = Read(name, cfg)
 		if d == nil || d.ConfigState != ConfigApplied || d.ChangedKeys == nil || len(d.ChangedKeys) != 0 {
 			t.Fatalf("reverting the edit did not clear pending changes: %+v", d)
 		}
 	}
-	// No configV1 (0.11), or an unrecognized layout. Neither is evidence
+	// No configV1, or an unrecognized layout. Neither is evidence
 	// that the running instance matches the saved definition.
 	p.data.Version = version.Number + "-other"
+	p.data.ExeSHA256 = nil
 	for _, bad := range [][]byte{nil, {1, 2, 3}} {
 		p.data.Fingerprints = bad
 		p.send()
@@ -245,8 +322,23 @@ func TestInvalidSnapshot(t *testing.T) {
 }
 
 func TestDisplay(t *testing.T) {
-	d := Details{Version: "1.0", Revision: "0123456789", Modified: true, UptimeSeconds: 90061}
-	if d.UptimeText() != "25:01:01" || !strings.Contains(d.BuildText(), "0123456，") || !strings.Contains(d.BuildText(), "未提交") {
-		t.Fatal(d.UptimeText(), d.BuildText())
+	d := Details{Runtime: Runtime{Version: "1.0", UptimeSeconds: 90061}}
+	if d.UptimeText() != "25:01:01" {
+		t.Fatal(d.UptimeText())
+	}
+	for _, tc := range []struct {
+		revision string
+		modified bool
+		want     string
+	}{
+		{"0e4bcc601212", true, "1.0 (0e4bcc6-dirty)"},
+		{"0e4bcc601212", false, "1.0 (0e4bcc6)"},
+		{"", false, "1.0 (提交未知)"},
+		{"", true, "1.0 (提交未知)"},
+	} {
+		d.Revision, d.Modified = tc.revision, tc.modified
+		if got := d.BuildText(); got != tc.want {
+			t.Errorf("BuildText() = %q, want %q", got, tc.want)
+		}
 	}
 }

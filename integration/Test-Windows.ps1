@@ -979,7 +979,7 @@ function Test-T22([string] $Name) {
 }
 
 function Test-T23([string] $Name) {
-    # Only query from the differently versioned CLI. Keep the registered supervisor untouched.
+    # Query from alternate CLIs without touching the registered supervisor.
     $other = Join-Path $scratch 'T23 version.exe'
     & go -C $PSScriptRoot build -ldflags '-X=github.com/amorphobia/backrun/internal/version.Number=0.0.0-test' -o $other ..
     Assert-Result ($LASTEXITCODE -eq 0) 'Could not build the alternate query program'
@@ -995,7 +995,17 @@ function Test-T23([string] $Name) {
     $first = Wait-Observation $Name
     $live = Wait-RuntimePhase $Name 'running'
     Assert-Result ($live.configState -ceq 'applied' -and $live.changedKeys -is [array] -and $live.changedKeys.Count -eq 0 -and
-        $live.versionState -cin 'same', 'unknown') 'Unexpected initial configuration or build comparison'
+        $live.versionState -ceq 'same') 'Unexpected initial configuration or build comparison'
+    # The runner is a byte-for-byte copy of $Exe, even for builds with uncommitted changes.
+    $copy = (Invoke-CLI @('status', $Name, '-j') -Program (Resolve-Path -LiteralPath $Exe).ProviderPath | ConvertFrom-Json).runtime
+    Assert-Result ($copy.versionState -ceq 'same' -and $copy.supervisorPid -eq $first.Parent) 'Identical EXE at a different path did not match'
+    # Appending data changes the file digest while preserving the embedded build metadata.
+    $changed = Join-Path $scratch 'T23 changed.exe'
+    Copy-Item -LiteralPath $runner -Destination $changed
+    [IO.File]::AppendAllText($changed, 'T23')
+    Assert-Result ((Invoke-CLI @('version') -Program $changed) -ceq (Invoke-CLI @('version'))) 'Build metadata changed unexpectedly'
+    $changedView = (Invoke-CLI @('status', $Name, '-j') -Program $changed | ConvertFrom-Json).runtime
+    Assert-Result ($changedView.versionState -ceq 'different' -and $changedView.supervisorPid -eq $first.Parent) 'Changed EXE with identical build metadata matched'
     $otherView = (Invoke-CLI @('info', $Name, '-j') -Program $other | ConvertFrom-Json).runtime
     Assert-Result ($otherView.versionState -ceq 'different' -and $otherView.configState -ceq 'applied' -and
         $otherView.supervisorPid -eq $first.Parent) 'Different CLI version changed the configuration comparison'
@@ -1327,7 +1337,7 @@ function Test-T27([string] $Name) {
             (($bad[0].checks | Where-Object level -ceq 'error' | Select-Object -ExpandProperty key | Sort-Object) -join ',') -ceq 'executable,stdin') 'Missing path errors'
         Assert-Result ($running.Count -eq 1 -and $running[0].state -ceq 'Running' -and $running[0].level -ceq 'notice' -and
             $running[0].runtime.configState -ceq 'pending' -and ($running[0].runtime.changedKeys -join ',') -ceq 'env' -and
-            $running[0].runtime.versionState -ceq $live.versionState -and
+            $running[0].runtime.versionState -ceq 'same' -and @($running[0].checks | Where-Object key -ceq 'version').Count -eq 0 -and
             @($running[0].checks | Where-Object { $_.key -ceq 'config' -and $_.level -ceq 'notice' }).Count -eq 1) 'Missing pending configuration notice'
     }
     $events = @(Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=$since} |

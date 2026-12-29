@@ -19,7 +19,7 @@ func printVersion(out io.Writer) error {
 	if revision == "" {
 		revision = "未知"
 	} else if modified {
-		revision += "（构建时有未提交的改动）"
+		revision += "-dirty"
 	}
 	_, err := fmt.Fprintf(out, "Backrun %s\nGit 提交    %s\n构建平台    %s/%s\nGo 版本     %s\n",
 		version.Number, revision, runtime.GOOS, runtime.GOARCH, runtime.Version())

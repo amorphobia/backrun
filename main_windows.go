@@ -21,6 +21,8 @@ func main() {
 func entry(args []string) int {
 	if len(args) == 0 {
 		console.DetachLegacy()
+		// Capture the GUI's build even if no tasks are running until after an update.
+		version.ExecutableSHA256()
 		if err := runProgram("GUI", eventlog.GUIFailed, desktop.Show, eventlog.Write); err != nil {
 			return 1
 		}
@@ -29,6 +31,7 @@ func entry(args []string) int {
 	r, err := cli.Parse(args)
 	if err == nil && r.Command == "run" && !r.Help {
 		console.DetachLegacy()
+		version.ExecutableSHA256()
 		return int(core.Run(r.Name))
 	}
 	console.Attach()

@@ -184,9 +184,9 @@ func TestInstanceOverview(t *testing.T) {
 		start := time.Date(2026, 12, 27, 8, 1, 2, 0, time.Local)
 		next := start.Add(70 * time.Second)
 		m.instances = map[string]*instance.Details{
-			tasks[0].Name: {Phase: instance.Running, ProcessPID: &pid, SupervisorPID: 7744,
-				StartedAt: start, UptimeSeconds: 65, RestartCount: 3, Version: "0.11.0", Revision: "abcdef012345"},
-			tasks[1].Name: {Phase: instance.Handoff, SupervisorPID: 8877, StartedAt: start, Version: "0.11.0"},
+			tasks[0].Name: {Runtime: instance.Runtime{Phase: instance.Running, ProcessPID: &pid, SupervisorPID: 7744,
+				StartedAt: start, UptimeSeconds: 65, RestartCount: 3, Version: "0.11.0", Revision: "abcdef012345", Modified: true}},
+			tasks[1].Name: {Runtime: instance.Runtime{Phase: instance.Handoff, SupervisorPID: 8877, StartedAt: start, Version: "0.11.0"}},
 		}
 		tt := ui.NewTester(func(c *ui.Context) { applyTheme(c, modern); m.content(c) }, 704, 380)
 		check := func(labels ...string) {
@@ -197,7 +197,7 @@ func TestInstanceOverview(t *testing.T) {
 				}
 			}
 		}
-		check("首进程运行中", "PID 12008", "PID 7744", "0.11.0", "abcdef0", "本轮启动", "08:01:02", "00:01:05", "3 次")
+		check("首进程运行中", "PID 12008", "PID 7744", "0.11.0", "abcdef0-dirty", "本轮启动", "08:01:02", "00:01:05", "3 次")
 		if tt.HasText("连续") || tt.HasText("本次延迟") {
 			t.Fatal("legacy supervisor invented retry details", tt.Texts())
 		}
@@ -210,9 +210,9 @@ func TestInstanceOverview(t *testing.T) {
 		}
 
 		count, limit := uint64(2), uint64(5)
-		m.instances[tasks[1].Name] = &instance.Details{Phase: instance.Waiting, SupervisorPID: 8877, StartedAt: start,
+		m.instances[tasks[1].Name] = &instance.Details{Runtime: instance.Runtime{Phase: instance.Waiting, SupervisorPID: 8877, StartedAt: start,
 			UptimeSeconds: 65, NextRestartAt: &next, Version: "0.13.0", RestartCount: 17,
-			ConsecutiveRestarts: &count, RestartLimit: &limit, RestartDelay: "20s"}
+			ConsecutiveRestarts: &count, RestartLimit: &limit, RestartDelay: "20s"}}
 		tt.Frame()
 		check("等待自动重启", "上轮启动", "00:01:05", "下次重启", "08:02:12", "累计 17 次", "连续 2 / 5 次", "本次延迟 20s")
 		delete(m.instances, tasks[1].Name)
@@ -237,9 +237,10 @@ func TestPendingConfig(t *testing.T) {
 		task := tasks[0]
 		m.setTasks(tasks, task.Name)
 		live := &instance.Details{
-			Phase: instance.Running, StartedAt: time.Now(), SupervisorPID: 1234,
+			Runtime: instance.Runtime{Phase: instance.Running, StartedAt: time.Now(), SupervisorPID: 1234,
+				Version: "0.11.0", Revision: "abcdef0"},
 			ConfigState: instance.ConfigPending, ChangedKeys: []string{"arguments", "env"},
-			Version: "0.11.0", Revision: "abcdef0", VersionState: instance.VersionDifferent,
+			VersionState: instance.VersionDifferent,
 		}
 		m.instances = map[string]*instance.Details{task.Name: live}
 		var actions []string
