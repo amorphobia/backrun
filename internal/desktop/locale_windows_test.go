@@ -35,7 +35,7 @@ func TestEnglishManager(t *testing.T) {
 		}
 		for _, scale := range []float32{1, 1.25} {
 			tt.SetPreferences(ui.Preferences{TextScale: scale})
-			for _, label := range []string{"New", "Import…", "Check all…", "Refresh", "Edit…", "Copy…", "Rename…", "Export…", "Delete…"} {
+			for _, label := range []string{"Edit…", "Copy…", "Rename…", "Export…", "Delete…"} {
 				button, ok := tt.AccessByRole(ui.RoleButton, label)
 				r := button.Bounds
 				if !ok || r.X < 12 || r.X+r.W > 692 || r.W <= 0 || r.Y+r.H > 380 {
@@ -43,7 +43,7 @@ func TestEnglishManager(t *testing.T) {
 				}
 			}
 		}
-		click("Check all…")
+		click("Check all")
 		if action != "check-all" || !tt.HasText("Automatic, timeout 10s") {
 			t.Fatal(action, tt.Texts())
 		}

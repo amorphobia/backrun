@@ -55,34 +55,64 @@ func (m *manager) content(c *ui.Context) {
 	})
 }
 
+const newTaskMenuWidth = 24
+
+var newTaskChevron = ui.MustParseSVG([]byte(`<svg viewBox="0 0 12 12">
+	<path d="M2 4l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5"/>
+</svg>`))
+
+func (m *manager) newTaskButton(c *ui.Context, pad float32) {
+	msg := i18n.Text()
+	t := c.Theme()
+	r := t.Radius
+	ui.Row(c).Gap(0).AlignItems(ui.Stretch).Shrink(0).Disabled(m.busy != "" || m.loadErr != nil).Children(func() {
+		if ui.PrimaryButton(c, msg.GUINew).MinHeight(30).PaddingX(pad).Radius(r, 0, 0, r).Tooltip(msg.GUINewHint).Clicked() {
+			m.dispatch("add", scheduler.Task{})
+		}
+		more := ui.PrimaryButton(c, "").Width(newTaskMenuWidth).Padding(0).Radius(0, r, r, 0).
+			Label(msg.GUINewOptions).Tooltip(msg.GUINewOptions)
+		if c.WindowActive() {
+			more.BorderWidth(0, 0, 0, 1).BorderColor(t.Accent.Mix(t.AccentText, 0.5))
+		}
+		more.Children(func() { ui.Icon(c, newTaskChevron).Size(12, 12) })
+		more.PopoverMenuButton(func(menu *ui.Menu) {
+			if menu.Item(msg.GUINewMenu).ID("add").Shortcut(ui.Ctrl, ui.KeyN).Chosen() {
+				m.dispatch("add", scheduler.Task{})
+			}
+			if menu.Item(msg.GUIImport).ID("import").Tooltip(msg.GUIImportHint).Chosen() {
+				m.dispatch("import", scheduler.Task{})
+			}
+		})
+	})
+}
+
 func (m *manager) sidebar(c *ui.Context) {
 	msg := i18n.Text()
 	t := c.Theme()
 	width, _ := c.Size()
 	width = min(320, max(225, width*0.265))
 	ui.Column(c).Width(width).Shrink(0).Gap(9).Children(func() {
-		// Keep both pairs on one line at 225 DIP. With larger system text,
-		// wrap the second pair together instead of widening the list.
-		pad := min(9, 5+(width-225)/8)
-		button := func(label, action, tip string) {
-			newButton := ui.Button
-			if action == "add" {
-				newButton = ui.PrimaryButton
-			}
-			disabled := m.busy != "" || (m.loadErr != nil && (action == "add" || action == "import"))
-			if newButton(c, label).MinHeight(30).PaddingX(pad).Tooltip(tip).Disabled(disabled).Clicked() {
-				m.dispatch(action, scheduler.Task{})
-			}
+		// Budget three gaps and a 1-DIP border on each side of each label.
+		// Reduce padding before wrapping the two groups at large text sizes.
+		const gap = 4
+		labels := [...]string{msg.GUINew, msg.GUICheckAll, msg.GUIRefresh}
+		const sides = 2 * float32(len(labels))
+		space := width - newTaskMenuWidth - 3*gap - sides
+		for _, label := range labels {
+			w, _ := c.MeasureText(0, ui.Span{Text: label, Size: t.FontSize})
+			space -= w
 		}
-		ui.Row(c).Gap(4).Wrap().Shrink(0).Children(func() {
-			ui.Row(c).Gap(4).Shrink(0).Children(func() {
-				button(msg.GUINew, "add", msg.GUINewHint)
-				button(msg.GUIImport, "import", msg.GUIImportHint)
-			})
+		pad := min(10, max(5, space/sides))
+		ui.Row(c).Gap(gap).Wrap().Shrink(0).Children(func() {
+			m.newTaskButton(c, pad)
 			ui.Spacer(c)
-			ui.Row(c).Gap(4).Shrink(0).Children(func() {
-				button(msg.GUICheckAll, "check-all", msg.GUICheckAllHint)
-				button(msg.GUIRefresh, "refresh", "F5")
+			ui.Row(c).Gap(gap).Shrink(0).Disabled(m.busy != "").Children(func() {
+				if ui.Button(c, msg.GUICheckAll).MinHeight(30).PaddingX(pad).Tooltip(msg.GUICheckAllHint).Clicked() {
+					m.dispatch("check-all", scheduler.Task{})
+				}
+				if ui.Button(c, msg.GUIRefresh).MinHeight(30).PaddingX(pad).Tooltip("F5").Clicked() {
+					m.dispatch("refresh", scheduler.Task{})
+				}
 			})
 		})
 		rail := ui.Column(c).Grow(1).FillWidth()

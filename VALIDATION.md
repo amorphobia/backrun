@@ -2,6 +2,12 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-29 0.19 新建分体按钮
+
+- 在 `e9833b6` 基础上执行 `go generate .`，独立构建 `dist\0.19\backrun.exe`。EXE 为 13,228,032 字节，SHA-256 为 `3464c7a8b3190a7dcfcc219de0d226d9e82efd80b339ecb5471d60a00845fdcc`。中英文 `version` 输出均为 0.19.0，未替换 `dist\backrun.exe`。
+- 全量 Go 测试、`go vet ./...` 和桌面包竞态检测通过。MyGo 离线测试覆盖中英文、两种窗口样式、主按钮和菜单分发、`Ctrl+N`、`F5` 及忙碌和读取失败时的禁用状态。
+- 在本机离线渲染的 225 DIP 侧栏中，中英文默认字号均为单行，英文 125% 字号也可单行显示。核对了深色、高对比度和菜单展开效果。未在 Windows Server 上实测。
+
 ## 2026-12-29 0.19 双语界面和事件日志
 
 - 在 `6ad7780` 基础上执行 `go generate .` 并构建独立的 `0.19.0` 测试版。EXE 为 13,218,816 字节，SHA-256 为 `0d349e360d01a73d3713063e2f322e961fd7c44e4912c7b5c416995b9f9ed21a`。未替换 `dist\backrun.exe`，未对既有任务执行启停。

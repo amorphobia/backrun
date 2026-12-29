@@ -642,8 +642,10 @@ type Messages struct {
 	GUINever                      string
 	GUINew                        string
 	GUINewHint                    string
+	GUINewMenu                    string
 	GUINewName                    string
 	GUINewNameHint                string
+	GUINewOptions                 string
 	GUINewTitle                   string
 	GUINextRestart                string
 	GUINextRestartTime            string

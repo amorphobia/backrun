@@ -2,60 +2,96 @@ package desktop
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/egoist/mygo/ui"
 )
 
 func TestCheckAllToolbar(t *testing.T) {
-	for _, modern := range []bool{true, false} {
-		m := newManager()
-		var action string
-		m.dispatch = func(a string, _ scheduler.Task) { action = a }
-		tt := ui.NewTester(func(c *ui.Context) { applyTheme(c, modern); m.content(c) }, 704, 380)
-		buttonBounds := func(label string) ui.Rect {
-			t.Helper()
-			button, ok := tt.AccessByRole(ui.RoleButton, label)
-			if !ok {
-				t.Fatalf("toolbar button %q not found", label)
+	defer i18n.Set("zh-CN")
+	for _, labels := range []struct {
+		locale, add, more, newTask, importXML, check, refresh string
+	}{
+		{"zh-CN", "新建", "更多新建方式", "新建任务…", "导入 XML…", "检查全部", "刷新"},
+		{"en-US", "New", "More ways to create a task", "New task…", "Import XML…", "Check all", "Refresh"},
+	} {
+		i18n.Set(labels.locale)
+		for _, modern := range []bool{true, false} {
+			m := newManager()
+			var actions []string
+			m.dispatch = func(a string, _ scheduler.Task) { actions = append(actions, a) }
+			tt := ui.NewTester(func(c *ui.Context) { applyTheme(c, modern); m.content(c) }, 704, 380)
+			buttonBounds := func(role ui.Role, label string) ui.Rect {
+				t.Helper()
+				button, ok := tt.AccessByRole(role, label)
+				if !ok {
+					t.Fatalf("toolbar button %q not found", label)
+				}
+				box := button.Bounds
+				if box.W <= 0 || box.H <= 0 || box.X < 12 || box.X+box.W > 12+225 {
+					t.Fatalf("button %q outside the original toolbar: %+v", label, box)
+				}
+				return box
 			}
-			box := button.Bounds
-			if box.W <= 0 || box.H <= 0 || box.X < 12 || box.X+box.W > 12+225 {
-				t.Fatalf("button %q outside the original toolbar: %+v", label, box)
+			// Font fallback can change the height of labels and their buttons.
+			// Require substantial overlap on the vertical axis.
+			sameRow := func(left, right ui.Rect) bool {
+				overlap := min(left.Y+left.H, right.Y+right.H) - max(left.Y, right.Y)
+				return left.X+left.W <= right.X && overlap >= 0.75*min(left.H, right.H)
 			}
-			return box
-		}
-		// Font fallback can change the height of labels and their buttons.
-		// Require a horizontal gap and substantial overlap on the vertical axis.
-		sameRow := func(left, right ui.Rect) bool {
-			overlap := min(left.Y+left.H, right.Y+right.H) - max(left.Y, right.Y)
-			return left.X+left.W < right.X && overlap >= 0.75*min(left.H, right.H)
-		}
-		var prev ui.Rect
-		for i, label := range []string{"新建", "导入…", "检查全部…", "刷新"} {
-			box := buttonBounds(label)
-			if i > 0 && !sameRow(prev, box) {
-				t.Fatalf("button %q wrapped or overlapped its neighbor: %+v, %+v", label, prev, box)
+			for _, scale := range []float32{1, 1.25} {
+				tt.SetPreferences(ui.Preferences{TextScale: scale})
+				add, more := buttonBounds(ui.RoleButton, labels.add), buttonBounds(ui.RoleMenuButton, labels.more)
+				check, refresh := buttonBounds(ui.RoleButton, labels.check), buttonBounds(ui.RoleButton, labels.refresh)
+				wrapped := scale > 1 && min(check.Y, refresh.Y) >= max(add.Y+add.H, more.Y+more.H)
+				if !sameRow(add, more) || add.X+add.W != more.X || !sameRow(check, refresh) ||
+					!wrapped && !sameRow(more, check) {
+					t.Fatalf("toolbar layout (%s, modern=%t, scale=%v): %+v %+v %+v %+v", labels.locale, modern, scale, add, more, check, refresh)
+				}
 			}
-			prev = box
-			if err := tt.Click(label); err != nil || action != []string{"add", "import", "check-all", "refresh"}[i] {
-				t.Fatalf("button %q dispatched %q: %v", label, action, err)
+			click := func(label string) {
+				t.Helper()
+				if err := tt.Click(label); err != nil {
+					t.Fatal(err)
+				}
 			}
-		}
-		tt.SetPreferences(ui.Preferences{TextScale: 1.25})
-		check, refresh := buttonBounds("检查全部…"), buttonBounds("刷新")
-		if !sameRow(check, refresh) {
-			t.Fatalf("scaling split or overlapped the check and refresh buttons: %+v, %+v", check, refresh)
-		}
-		m.busy, action = "正在处理…", ""
-		tt.Frame()
-		_ = tt.Click("检查全部…")
-		if action != "" {
-			t.Fatal("busy toolbar accepted a check")
+			click(labels.add)
+			for _, item := range []string{labels.newTask, labels.importXML} {
+				click(labels.more)
+				if err := tt.ChooseMenuItem(item); err != nil {
+					t.Fatal(err, tt.Menu())
+				}
+			}
+			tt.Key(ui.Ctrl, ui.KeyN)
+			click(labels.check)
+			click(labels.refresh)
+			tt.Key(0, ui.KeyF5)
+			want := []string{"add", "add", "import", "add", "check-all", "refresh", "refresh"}
+			if !slices.Equal(actions, want) {
+				t.Fatalf("toolbar dispatched %v, want %v", actions, want)
+			}
+			m.busy = "busy"
+			tt.Frame()
+			click(labels.check)
+			click(labels.more)
+			click(labels.add)
+			if !slices.Equal(actions, want) || tt.Menu() != nil {
+				t.Fatal("busy toolbar accepted an action", actions, tt.Menu())
+			}
+			m.busy, m.loadErr = "", errors.New("offline")
+			tt.Frame()
+			click(labels.more)
+			click(labels.add)
+			tt.Key(ui.Ctrl, ui.KeyN)
+			if !slices.Equal(actions, want) || tt.Menu() != nil {
+				t.Fatal("could create tasks while offline", actions, tt.Menu())
+			}
 		}
 	}
 }
