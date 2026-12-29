@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	Running = "running"
-	Handoff = "handoff"
-	Waiting = "waiting"
+	Running  = "running"
+	Handoff  = "handoff"
+	Waiting  = "waiting"
+	Stopping = "stopping"
 
 	ConfigApplied = "applied"
 	ConfigPending = "pending"
@@ -40,6 +41,8 @@ type Runtime struct {
 	ConsecutiveRestarts *uint64    `json:"consecutiveRestarts,omitempty"`
 	RestartLimit        *uint64    `json:"restartLimit,omitempty"`
 	RestartDelay        string     `json:"restartDelay,omitempty"`
+	StopMethod          string     `json:"stopMethod,omitempty"`
+	StopTimeout         string     `json:"stopTimeout,omitempty"`
 }
 
 type Details struct {
@@ -83,6 +86,10 @@ func (d *Details) ConfigText() string {
 				labels = append(labels, "连续重启上限")
 			case "restart-reset-after":
 				labels = append(labels, "稳定运行时间")
+			case "stop-method":
+				labels = append(labels, "停止方式")
+			case "stop-timeout":
+				labels = append(labels, "停止超时")
 			}
 		}
 		if len(labels) != 0 {
@@ -124,6 +131,8 @@ func (d Details) PhaseText() string {
 		return "后继进程运行中"
 	case Waiting:
 		return "等待自动重启"
+	case Stopping:
+		return "正在停止"
 	}
 	return "未知"
 }

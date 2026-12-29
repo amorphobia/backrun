@@ -9,13 +9,18 @@ import (
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/eventlog"
 	"github.com/amorphobia/backrun/internal/instance"
+	"golang.org/x/sys/windows"
 )
 
+// RetryGuard serializes a retry with manual stop through process creation
+// and publication of the new running snapshot.
+type RetryGuard func(stop windows.Handle) (release func(), err error)
+
 // Run returns the initial process's exit code after its entire Job drains.
-func Run(name string, c config.Config, beforeRetry func() error) uint32 {
+func Run(name string, c config.Config, guard RetryGuard) uint32 {
 	live := instance.Publish(name, c)
 	defer live.Close()
-	return run(c, newEvents(name), live, beforeRetry)
+	return run(c, newEvents(name), live, guard)
 }
 
 // ConfigError reports failures that occur before the supervisor can start.
@@ -31,8 +36,10 @@ func shouldRestart(policy string, code uint32) bool {
 // Measure from the successful launch until the entire Job has drained.
 type attempt struct {
 	live        *instance.Publisher
+	guard       RetryGuard
 	started     time.Time
 	consecutive uint64
+	stopped     bool
 }
 
 func (a *attempt) nextDelay(c config.Config, ended time.Time) (time.Duration, bool) {
@@ -45,17 +52,23 @@ func (a *attempt) nextDelay(c config.Config, ended time.Time) (time.Duration, bo
 	return c.RetryDelay(a.consecutive), true
 }
 
-func run(c config.Config, log *events, live *instance.Publisher, beforeRetry func() error) uint32 {
+func run(c config.Config, log *events, live *instance.Publisher, guard RetryGuard) uint32 {
 	env, err := taskEnvironment(c.Environment)
 	if err != nil {
 		return log.fail(&failure{eventlog.Config, "准备目标进程环境", err})
 	}
-	round := attempt{live: live}
+	round := attempt{live: live, guard: guard}
 	for {
+		if live.WaitStop(0) {
+			return 0
+		}
 		code, failed := runOnce(c, env, log, &round)
 		ended := time.Now()
 		if failed != nil {
 			return log.fail(failed)
+		}
+		if round.stopped || live.WaitStop(0) {
+			return 0
 		}
 		if code != 0 {
 			log.emit(eventlog.Exit, fmt.Sprintf("首进程异常退出，退出码 %d", code))
@@ -71,12 +84,9 @@ func run(c config.Config, log *events, live *instance.Publisher, beforeRetry fun
 			return code
 		}
 		log.emit(eventlog.Restart, fmt.Sprintf("首进程退出码 %d，已连续重启 %d 次，计划在 %s 后重启", code, round.consecutive, delay))
-		// Task Scheduler stops this process itself. The delay is entirely
-		// local to it, so no scheduled wakeup survives a manual stop.
 		live.WaitingUntil(ended, delay, round.consecutive)
-		time.Sleep(time.Until(ended.Add(delay)))
-		if err := beforeRetry(); err != nil {
-			return log.fail(&failure{eventlog.Config, "等待重启许可", err})
+		if live.WaitStop(time.Until(ended.Add(delay))) {
+			return 0
 		}
 		round.consecutive++
 	}

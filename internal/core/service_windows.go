@@ -8,18 +8,21 @@ import (
 	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"github.com/amorphobia/backrun/internal/supervisor"
+	"golang.org/x/sys/windows"
 )
 
 type Service struct {
 	*scheduler.Store
-	unlock func()
-	resume func()
+	unlock       func()
+	resume       func()
+	escalateOnly bool
 }
 
-// Serialize read/modify/write operations across CLI processes, including the
-// complete stop-wait-start sequence. Read-only commands need no management lock.
+// Serialize registration changes across processes. A per-task guard covers
+// stop-wait-start without locking unrelated tasks during graceful shutdown.
 func Open(command, name string) (*Service, error) {
 	return open(command, name, command == "add")
 }
@@ -27,21 +30,31 @@ func Open(command, name string) (*Service, error) {
 func open(command, name string, createFolder bool) (*Service, error) {
 	s := new(Service)
 	var err error
+	// Always take the per-task guard first. It also prevents a scheduled
+	// retry from racing the controller while it connects to Task Scheduler.
 	switch command {
-	case "list", "get", "status", "info", "export", "check", "log":
-	default:
-		s.unlock, err = acquire("manage", 20000)
-		if err != nil {
+	case "start", "stop", "restart", "force-stop":
+		timeout := uint32(15000)
+		if command == "force-stop" {
+			timeout = 100
+		}
+		s.resume, err = acquire(retryLock(name), timeout)
+		if command == "force-stop" && errors.Is(err, errBusy) {
+			// Only signal the instance that is already stopping.
+			s.escalateOnly = true
+		} else if err != nil {
 			return nil, err
 		}
 	}
-	// Keep an expiring timer from launching another process while the stop
-	// request is connecting to COM. Failed requests release this guard too.
-	if command == "stop" || command == "restart" {
-		s.resume, err = acquire(retryLock(name), 15000)
-		if err != nil {
-			s.unlock()
-			return nil, err
+	switch command {
+	case "list", "get", "status", "info", "export", "check", "log":
+	default:
+		if !s.escalateOnly {
+			s.unlock, err = acquire("manage", 20000)
+			if err != nil {
+				s.Close()
+				return nil, err
+			}
 		}
 	}
 	s.Store, err = scheduler.Open(createFolder)
@@ -56,11 +69,11 @@ func (s *Service) Close() {
 	if s.Store != nil {
 		s.Store.Close()
 	}
-	if s.resume != nil {
-		s.resume()
-	}
 	if s.unlock != nil {
 		s.unlock()
+	}
+	if s.resume != nil {
+		s.resume()
 	}
 }
 
@@ -173,29 +186,90 @@ func Run(name string) uint32 {
 		return supervisor.ConfigError(name, err)
 	}
 	defer release()
-	return supervisor.Run(t.Name, t.Config, func() error {
-		resume, err := acquire(retryLock(t.Name), 30000)
-		if err == nil {
-			resume()
-		}
-		return err
+	return supervisor.Run(t.Name, t.Config, func(stop windows.Handle) (func(), error) {
+		return acquireUntil(retryLock(t.Name), 30000, stop)
 	})
 }
 
 func (s *Service) Control(name, command string) (string, error) {
-	return control(s, name, command, nil, supervisor.Stopped)
+	return s.controlTask(name, command, nil, false)
 }
 
 // ControlUnchanged acts on the registration shown to the user. A task with
 // the same name may now point at a different program.
 func (s *Service) ControlUnchanged(original scheduler.Task, command string) (string, error) {
-	return control(s, original.Name, command, &original, supervisor.Stopped)
+	return s.controlTask(original.Name, command, &original, false)
+}
+
+func (s *Service) ControlForce(name, command string) (string, error) {
+	return s.controlTask(name, command, nil, true)
+}
+
+func (s *Service) ControlForceUnchanged(original scheduler.Task, command string) (string, error) {
+	return s.controlTask(original.Name, command, &original, true)
+}
+
+func (s *Service) controlTask(name, command string, expected *scheduler.Task, force bool) (string, error) {
+	if s.escalateOnly {
+		t, err := s.Get(name)
+		if err != nil {
+			return "", err
+		}
+		if expected != nil && !t.SameDefinition(*expected) {
+			return "", errors.New("任务已被其他进程修改，请刷新后重试")
+		}
+		if force && command == "stop" && t.Active() && instance.RequestStop(t.Name, true, nil) {
+			return "已强制结束正在停止的实例", nil
+		}
+		return "", errBusy
+	}
+	return control(controller{s, force}, name, command, expected, supervisor.Stopped)
+}
+
+type controller struct {
+	*Service
+	force bool
+}
+
+func (c controller) stopTask(t scheduler.Task) error {
+	if !c.force {
+		stopped := instance.RequestStop(t.Name, false, func() {
+			c.unlock()
+			c.unlock = nil
+		})
+		if c.unlock == nil {
+			var err error
+			c.unlock, err = acquire("manage", 20000)
+			if err != nil {
+				return err
+			}
+			if stopped {
+				return nil
+			}
+			// Do not apply a delayed fallback to a changed registration.
+			current, err := c.Get(t.Name)
+			if err != nil {
+				return err
+			}
+			if current.State == "Unknown" || !current.SameDefinition(t) {
+				return errors.New("停止期间任务发生变化，未强制终止，请刷新后重试")
+			}
+			if !current.Active() {
+				return nil
+			}
+		}
+	}
+	if err := c.Store.Stop(t.Name); err != nil {
+		return err
+	}
+	supervisor.SchedulerStop(t.Name, c.force)
+	return nil
 }
 
 type taskController interface {
 	Get(string) (scheduler.Task, error)
 	Start(string) error
-	Stop(string) error
+	stopTask(scheduler.Task) error
 }
 
 func control(s taskController, name, command string, expected *scheduler.Task, stopped func(string)) (string, error) {
@@ -212,9 +286,10 @@ func control(s taskController, name, command string, expected *scheduler.Task, s
 	if command == "start" && t.Active() {
 		return "任务已在运行或排队", nil
 	}
+	original := t
 	stopping := (command == "stop" || command == "restart") && t.Active()
 	if stopping {
-		if err := s.Stop(name); err != nil {
+		if err := s.stopTask(t); err != nil {
 			return "", err
 		}
 		deadline := time.Now().Add(15 * time.Second)
@@ -240,7 +315,10 @@ func control(s taskController, name, command string, expected *scheduler.Task, s
 	}
 	unlock()
 	if stopping {
-		stopped(t.Name)
+		stopped(original.Name)
+		if command == "restart" && !t.SameDefinition(original) {
+			return "", errors.New("停止期间任务配置已改变，未启动新实例，请刷新后重试")
+		}
 	}
 	if command == "stop" {
 		return "任务已停止", nil

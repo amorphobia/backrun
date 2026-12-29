@@ -80,8 +80,8 @@ func TestEnvironmentRetrySnapshot(t *testing.T) {
 	c.Stdout = filepath.Join(c.Directory(), "attempts")
 	c.Restart, c.RestartDelay = "on-failure", "1ms"
 	c.Environment = []config.EnvVar{{Name: "BACKRUN_TEST_ATTEMPT", Value: "prefix;%BACKRUN_TEST_ATTEMPT%", Expand: true}}
-	code := run(c, discardEvents(), nil, func() error {
-		return os.Setenv("BACKRUN_TEST_ATTEMPT", "new")
+	code := run(c, discardEvents(), nil, func(windows.Handle) (func(), error) {
+		return nil, os.Setenv("BACKRUN_TEST_ATTEMPT", "new")
 	})
 	if code != 0 || read(t, c.Stdout) != "prefix;oldprefix;old" {
 		t.Fatal("automatic restart did not reuse the original environment block")

@@ -11,7 +11,43 @@ import (
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/scheduler"
+	"golang.org/x/sys/windows"
 )
+
+func TestStopInterruptsRetryMutex(t *testing.T) {
+	name := retryLock(t.TempDir())
+	release, err := acquire(name, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	stop, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(stop)
+	done := make(chan error, 1)
+	go func() {
+		release, err := acquireUntil(name, 3000, stop)
+		if release != nil {
+			release()
+		}
+		done <- err
+	}()
+	if err := windows.SetEvent(stop); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, windows.ERROR_OPERATION_ABORTED) {
+		t.Fatalf("retry did not observe stop: %v", err)
+	}
+	// Even an immediately available mutex cannot override a pending stop.
+	if unlock, err := acquireUntil(name, 0, stop); err != windows.ERROR_OPERATION_ABORTED {
+		if unlock != nil {
+			unlock()
+		}
+		t.Fatalf("retry won the stop race: %v", err)
+	}
+}
 
 type fakeController struct {
 	task  scheduler.Task
@@ -27,12 +63,15 @@ func (s *fakeController) Get(string) (scheduler.Task, error) {
 	return s.task, nil
 }
 
-func (s *fakeController) Stop(string) error {
+func (s *fakeController) stopTask(scheduler.Task) error {
 	s.calls = append(s.calls, "stop")
 	if s.fail == "stop" {
 		return errors.New("stop failed")
 	}
 	s.task.State = "Ready"
+	if s.fail == "edited" {
+		s.task.Command = "new.exe"
+	}
 	return nil
 }
 
@@ -53,6 +92,7 @@ func TestReportConfirmedStop(t *testing.T) {
 		{"start", "Running", "", "get"},
 		{"stop", "Running", "stop", "get stop"},
 		{"restart", "Running", "confirm", "get stop get"},
+		{"restart", "Running", "edited", "get stop get report"},
 		{"restart", "Running", "start", "get stop get report start"},
 	} {
 		name := t.TempDir() // a unique name for the supervisor mutex

@@ -159,6 +159,66 @@ func TestLiveRetryState(t *testing.T) {
 	}
 }
 
+func TestStopSignalsAndPolicy(t *testing.T) {
+	name := fmt.Sprintf("%d-%s", os.Getpid(), t.Name())
+	cfg := config.Config{Executable: `C:\test.exe`}
+	p := Publish(name, cfg)
+	if p == nil || p.StopHandle() == 0 || p.force == 0 {
+		t.Fatal("missing stop events")
+	}
+	defer p.Close()
+	p.Started(123, time.Now(), 0)
+	edit := cfg
+	edit.StopMethod, edit.StopTimeout = "auto", "10000ms"
+	if d := Read(name, edit); d == nil || d.ConfigState != ConfigApplied || d.StopMethod != "auto" || d.StopTimeout != "10s" {
+		t.Fatalf("equivalent defaults: %+v", d)
+	}
+	if RequestStop(name, true, nil) || p.WaitForce(0) || p.WaitStop(0) {
+		t.Fatal("accepted escalation outside a graceful stop")
+	}
+	p.HandedOff()
+	p.Stopping()
+	edit.StopMethod, edit.StopTimeout = "ctrl-c", "30s"
+	if d := Read(name, edit); d == nil || d.Phase != Stopping || d.PhaseText() != "正在停止" || d.ProcessPID != nil ||
+		d.ConfigText() != "待重启（停止方式、停止超时）" || !slices.Equal(d.ChangedKeys, ChangedKeys(cfg, edit)) {
+		t.Fatalf("stopping after handoff: %+v", d)
+	}
+	if err := windows.SetEvent(p.stop); err != nil || !p.WaitStop(0) || !p.WaitStop(time.Hour*24*90) || p.WaitForce(0) {
+		t.Fatal("stop must remain signalled independently of force")
+	}
+	p.Close()
+	next := Publish(name, edit)
+	defer next.Close()
+	if next == nil || next.StopHandle() == 0 || next.WaitStop(0) || next.WaitForce(0) {
+		t.Fatal("old signal leaked into new instance")
+	}
+}
+
+func TestForceInterruptsUnresponsiveSupervisor(t *testing.T) {
+	name := fmt.Sprintf("%d-%s", os.Getpid(), t.Name())
+	p := Publish(name, config.Config{StopTimeout: "10s"})
+	if p == nil || p.force == 0 || p.stop == 0 {
+		t.Fatal("missing stop events")
+	}
+	defer p.Close()
+	p.Started(123, time.Now(), 0)
+	// Simulate an acknowledged request that never finishes. The controller
+	// must give up promptly on force so that Task Scheduler can intervene.
+	start := time.Now()
+	stopped := RequestStop(name, false, func() {
+		if !p.WaitStop(0) {
+			t.Fatal("released registration lock before signalling stop")
+		}
+		p.Stopping()
+		if err := windows.SetEvent(p.force); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if stopped || !p.WaitForce(0) || time.Since(start) >= 5*time.Second {
+		t.Fatalf("incorrect fallback on force, stopped=%v, elapsed=%v", stopped, time.Since(start))
+	}
+}
+
 func TestExecutableFingerprint(t *testing.T) {
 	path, err := os.Executable()
 	if err != nil {
@@ -242,6 +302,7 @@ func TestRetrySnapshotFits(t *testing.T) {
 	s.Runtime = Runtime{
 		Phase: Waiting, SupervisorPID: math.MaxUint32, StartedAt: now, UptimeSeconds: math.MaxInt64 / 1_000_000_000,
 		Version: "65535.65535.65535", Revision: strings.Repeat("a", 64), RestartCount: math.MaxUint64,
+		StopMethod: "wm-close", StopTimeout: delay.String(),
 		NextRestartAt: new(now.Add(delay)), ConsecutiveRestarts: new(uint64(math.MaxUint64)),
 		RestartLimit: new(uint64(math.MaxUint64)), RestartDelay: delay.String(),
 	}

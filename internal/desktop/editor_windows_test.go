@@ -17,6 +17,7 @@ func TestTaskEditorSnapshot(t *testing.T) {
 		Arguments:   []string{"", "a b", "first\r\nsecond", "a\"b", "end\\"},
 		Description: "第一行\r\n第二行", Restart: "on-failure", RestartDelay: "5000ms",
 		RestartMaxDelay: "1m", RestartLimit: "5", RestartResetAfter: "2m",
+		StopMethod: "wm-close", StopTimeout: "1m30s",
 		Stdin: "D:/in", Stdout: "D:\\out", Stderr: "D:\\out",
 		Environment: []config.EnvVar{
 			{Name: "MASK", Unset: true}, {Name: "EMPTY"},
@@ -114,7 +115,7 @@ func TestTaskEditorControls(t *testing.T) {
 			}
 		}
 		click("登录时自动启动")
-		click("重启策略")
+		click("重启与停止")
 		click("失败时")
 		click("标准流")
 		if !tt.HasText("标准输出") {

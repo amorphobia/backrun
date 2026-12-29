@@ -74,7 +74,7 @@ func Parse(args []string) (Request, error) {
 	case "add":
 		err := r.parseAdd(cmd, args[1:])
 		return r, err
-	case "list", "info", "status", "check", "events", "log", "copy", "rename", "import", "export", "repair":
+	case "list", "info", "status", "check", "events", "log", "copy", "rename", "import", "export", "repair", "stop", "restart":
 		err := r.parseMixed(cmd, args[1:])
 		return r, err
 	}
@@ -110,7 +110,7 @@ func Parse(args []string) (Request, error) {
 		if err := r.parseSetting(tail[1:]); err != nil {
 			return r, err
 		}
-	case "run", "remove", "start", "stop", "restart":
+	case "run", "remove", "start":
 		if len(tail) != 1 {
 			return r, usage
 		}

@@ -128,7 +128,12 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 	if r.Command == "import" {
 		return importTask(r, in, out)
 	}
-	s, err := core.Open(r.Command, r.Name)
+	operation := r.Command
+	if r.Command == "stop" && r.Force {
+		// Allow a forced stop to interrupt another client's graceful wait.
+		operation = "force-stop"
+	}
+	s, err := core.Open(operation, r.Name)
 	if err != nil {
 		return err
 	}
@@ -228,7 +233,11 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 		_, err = fmt.Fprintf(out, "已更新 %s 的 %s\n", r.Name, r.Key)
 		return err
 	case "start", "stop", "restart":
-		message, err := s.Control(r.Name, r.Command)
+		control := s.Control
+		if r.Force {
+			control = s.ControlForce
+		}
+		message, err := control(r.Name, r.Command)
 		if err != nil {
 			return err
 		}

@@ -24,11 +24,17 @@ var (
 	versionOption   = option{"-v", "--version", "", "显示版本和构建信息并退出"}
 	jsonOption      = option{"-j", "--json", "", "以 JSON 数组输出任务"}
 	autostartOption = option{"-a", "--autostart", "", "当前用户登录时启动，默认关闭"}
+	forceStopOption = option{"-f", "--force", "", "本次直接终止进程树，不更改已保存的停止方式"}
 )
 
 const (
 	namedJSONUsage = "<name> [-j | --json]"
 	jsonPlacement  = "\n-j 或 --json 可放在任务名前后。任务名以 - 开头时，请按“选项 -- 任务名”的顺序填写。"
+	stopUsage      = "<name> [-f | --force]"
+	stopDetail     = `按当前实例启动时的停止设置结束整个进程树，同时取消自动重启。
+默认使用 auto，先尝试 Ctrl+C，再尝试 WM_CLOSE。两阶段平分总超时（默认 10s），只有一种方式可用时分配全部时间。
+无可用方式或超时后强制终止。force 不等待优雅退出。
+-f 或 --force 可放在任务名前后。任务名以 - 开头时，请按“选项 -- 任务名”的顺序填写。`
 )
 
 const settings = `配置项
@@ -44,7 +50,9 @@ const settings = `配置项
   restart-delay        初始延迟，正时长，例如 500ms 或 5s，默认 5s
   restart-max-delay    设置后延迟逐次翻倍至此上限，不能小于初始延迟，默认留空使用固定延迟
   restart-limit        连续自动重启次数上限，不含首次启动，默认 0 表示不限
-  restart-reset-after  进程树稳定运行指定时长后重置连续次数和延迟，默认 1m`
+  restart-reset-after  进程树稳定运行指定时长后重置连续次数和延迟，默认 1m
+  stop-method          auto（默认）、ctrl-c、wm-close、force
+  stop-timeout         优雅停止总超时，正时长，默认 10s，force 时保留但不使用`
 
 type commandHelp struct {
 	name, usage, summary, detail, example string
@@ -91,12 +99,14 @@ var commands = []commandHelp{
 			{"-m", "--restart-max-delay", "<duration>", "延迟逐次翻倍至此上限，不能小于初始延迟，默认固定延迟"},
 			{"-n", "--restart-limit", "<count>", "连续自动重启次数上限，不含首次启动，默认 0 表示不限"},
 			{"-s", "--restart-reset-after", "<duration>", "进程树稳定运行多久后重置连续次数和延迟，默认 1m"},
+			{"-S", "--stop-method", "<method>", "auto（默认）、ctrl-c、wm-close、force"},
+			{"-T", "--stop-timeout", "<duration>", "优雅停止总超时，正时长，默认 10s"},
 			{"-E", "--env", "NAME=VALUE", "设置字面值，NAME= 表示空值"},
 			{"-X", "--env-expand", "NAME=VALUE", "对继承环境中的 %变量名% 展开一次"},
 			{"-U", "--unset-env", "NAME", "对目标程序屏蔽指定变量"},
 		},
 		example: `add 本地服务 D:\Tools\worker.exe -a -D 30s -r on-failure -E MODE=prod -- --config "D:\Config A\app.toml"
-  backrun add 同步任务 D:\Tools\sync.exe -r always -t 5s -m 1m -n 5 -s 2m`,
+  backrun add 同步任务 D:\Tools\sync.exe -r always -t 5s -m 1m -n 5 -s 2m -S ctrl-c -T 30s`,
 	},
 	{
 		name: "list", usage: "[-j | --json]", summary: "列出当前用户的 Backrun 任务",
@@ -109,7 +119,7 @@ var commands = []commandHelp{
 文本和 JSON 均完整显示启动参数及任务环境变量的操作、名称和原值，分享前请检查敏感信息。
 expand 保留未展开的模板。unset 没有值，JSON 中的 value 为 null。
 登录自启关闭时仍显示保留的延迟。JSON 中 autostartDelay 为时长字符串，默认 "0s"。
-重启策略显示已保存的配置。当前实例单独显示连续重启次数及等待中的实际延迟。
+重启和停止策略显示已保存的配置。当前实例单独显示停止策略、连续重启次数及等待中的实际延迟。
 配置状态列出待重启的配置项名称。运行中的监管器与当前程序版本不同会单独提示。
 无法读取实例详情时显示未知。` + jsonPlacement,
 		example: "info 本地服务\n  backrun info 本地服务 -j",
@@ -118,8 +128,8 @@ expand 保留未展开的模板。unset 没有值，JSON 中的 value 为 null�
 	{
 		name: "status", usage: namedJSONUsage, summary: "查看任务状态、当前实例和上次运行结果",
 		detail: `显示调度器状态、登录自启及延迟、上次运行时间和结果。JSON 中 autostartDelay 默认为 "0s"。
-Running 包括首进程运行、后继进程运行和等待自动重启。
-实例详情包括当前阶段、监管器版本、进程 ID、运行时长和累计自动重启次数。
+Running 包括首进程运行、后继进程运行、等待自动重启和正在停止（stopping）。
+实例详情包括当前阶段、监管器版本、进程 ID、运行时长、停止策略和累计自动重启次数。
 0.13 起的监管器还显示连续重启次数和上限，等待时显示本次延迟和下次重启时间。
 配置状态列出待重启的配置项名称，不显示启动参数、环境变量名或值。
 运行中的监管器与当前程序版本不同会单独提示。无法比较时配置状态显示未知。` + jsonPlacement,
@@ -160,14 +170,16 @@ Running 包括首进程运行、后继进程运行和等待自动重启。
 		example: "start 本地服务",
 	},
 	{
-		name: "stop", usage: "<name>", summary: "停止监管器和受管进程",
-		detail:  "同时取消等待中的自动重启。任务定义和下次登录自启设置会保留。",
-		example: "stop 本地服务",
+		name: "stop", usage: stopUsage, summary: "停止监管器和受管进程",
+		detail:  stopDetail + "\n任务定义和下次登录自启设置会保留。正在等待优雅停止时，可用 -f 立即强制停止。",
+		options: []option{forceStopOption},
+		example: "stop 本地服务\n  backrun stop 本地服务 -f",
 	},
 	{
-		name: "restart", usage: "<name>", summary: "停止旧实例并按最新配置启动",
-		detail:  "等待旧实例停止，超时则取消启动。任务已停止时直接请求启动。手动重启不等待登录自启延迟。新实例的重启次数和重试延迟重新计算。",
-		example: "restart 本地服务",
+		name: "restart", usage: stopUsage, summary: "停止旧实例并按最新配置启动",
+		detail:  stopDetail + "\n确认旧实例退出后再启动。任务已停止时直接请求启动。手动重启不等待登录自启延迟。新实例的重启次数和重试延迟重新计算。",
+		options: []option{forceStopOption},
+		example: "restart 本地服务\n  backrun restart --force 本地服务",
 	},
 	{
 		name: "get", usage: "<name> [<key> [<variable>]]", summary: "列出非默认配置或读取单项值",
@@ -185,7 +197,7 @@ get <name> env NAME 显示未展开的原值。已屏蔽或未配置时返回错
 	},
 	{
 		name: "set", usage: "<name> <key> <value>", summary: "设置一个配置项",
-		detail: `相对路径按调用目录解析。进程、环境和重启配置在下次启动监管器时生效。
+		detail: `相对路径按调用目录解析。进程、环境、重启和停止配置在下次启动监管器时生效。
 set <name> executable <path> 更换目标程序，保留参数和显式指定的工作目录。
 set <name> arguments -- [<parameters...>] 整组替换启动参数，-- 后无参数时清空。
 设置 autostart-delay 不会开启自启，关闭 autostart 也会保留延迟。两项均在下次登录时生效。
@@ -202,6 +214,8 @@ set <name> arguments -- [<parameters...>] 整组替换启动参数，-- 后无�
   backrun set 本地服务 restart on-failure
   backrun set 本地服务 restart-max-delay 1m
   backrun set 本地服务 restart-limit 5
+  backrun set 本地服务 stop-method ctrl-c
+  backrun set 本地服务 stop-timeout 30s
   backrun set 本地服务 env MODE=prod
   backrun set 本地服务 env-expand 'PATH=D:\Tools\bin;%PATH%'
   backrun set 本地服务 unset-env HTTP_PROXY`,

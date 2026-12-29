@@ -38,6 +38,7 @@ func TestInfoDefaults(t *testing.T) {
 		"environment": []any{},
 		"stdin":       "NUL", "stdout": "NUL", "stderr": "NUL", "restart": "never", "restartDelay": "5s",
 		"restartMaxDelay": "", "restartLimit": float64(0), "restartResetAfter": "1m",
+		"stopMethod": "auto", "stopTimeout": "10s",
 		"lastRun": nil, "lastResult": nil, "supervisor": "D:\\Tools\\backrun.exe", "taskPath": "\\Backrun\\服务 A",
 		"runtime": nil,
 	}
@@ -49,7 +50,7 @@ func TestInfoDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, row := range []string{"启动参数    （无）", "环境变量    继承，无自定义规则", "上次运行    未知", "上次结果    未知",
-		"重启延迟    5s", "最大延迟    未设置（固定延迟）", "重启上限    不限", "稳定时长    1m"} {
+		"重启延迟    5s", "最大延迟    未设置（固定延迟）", "重启上限    不限", "稳定时长    1m", "停止方式    auto", "停止超时    10s"} {
 		if !strings.Contains(out.String(), row) {
 			t.Errorf("missing %q in %q", row, out.String())
 		}
@@ -107,6 +108,7 @@ func TestInfoSavedSettings(t *testing.T) {
 			Description: "第一行\n第二行", Autostart: true, AutostartDelay: 30 * time.Second, Executable: "D:\\worker.exe", Arguments: slices.Clone(args),
 			WorkingDirectory: "D:\\work dir", Stdin: "D:\\in", Stdout: "D:\\out", Stderr: "D:\\err",
 			Restart: "on-failure", RestartDelay: "5000ms", RestartMaxDelay: "60s", RestartLimit: "5", RestartResetAfter: "2m",
+			StopMethod: "force", StopTimeout: "12000ms",
 		},
 	}
 	var out bytes.Buffer
@@ -115,7 +117,8 @@ func TestInfoSavedSettings(t *testing.T) {
 	}
 	text := out.String()
 	for _, s := range []string{"\"第一行\\n第二行\"", "3758096488 (0xE0000068)", "D:\\tools\\old.exe", "on-failure", "5000ms",
-		"登录自启    开启，延迟 30 秒", "最大延迟    60s", "重启上限    5 次", "稳定时长    2m"} {
+		"登录自启    开启，延迟 30 秒", "最大延迟    60s", "重启上限    5 次", "稳定时长    2m",
+		"停止方式    force", "停止超时    12000ms（直接终止时不使用）"} {
 		if !strings.Contains(text, s) {
 			t.Errorf("missing %q in %q", s, text)
 		}
@@ -138,6 +141,7 @@ func TestInfoSavedSettings(t *testing.T) {
 		got.WorkingDirectory != task.Config.WorkingDirectory || got.Stdin != task.Config.Stdin ||
 		got.Stdout != task.Config.Stdout || got.Stderr != task.Config.Stderr || got.Restart != "on-failure" ||
 		got.RestartMaxDelay != "60s" || got.RestartLimit != 5 || got.RestartResetAfter != "2m" ||
+		got.StopMethod != "force" || got.StopTimeout != "12000ms" ||
 		got.RestartDelay != "5000ms" || got.LastRun == nil || *got.LastRun != "2026-12-25T09:30:00" ||
 		got.LastResult == nil || *got.LastResult != code {
 		t.Fatalf("unexpected info: %s", out.String())
@@ -185,6 +189,7 @@ func TestStatusWithoutSnapshot(t *testing.T) {
 func TestInfoAndStatusRuntime(t *testing.T) {
 	task := scheduler.Task{Name: fmt.Sprintf("%s-%d", t.Name(), os.Getpid()), State: "Running"}
 	task.Config.RestartLimit = "5"
+	task.Config.StopMethod, task.Config.StopTimeout = "wm-close", "3500ms"
 	p := instance.Publish(task.Name, task.Config)
 	if p == nil {
 		t.Fatal("could not publish test instance")
@@ -212,6 +217,7 @@ func TestInfoAndStatusRuntime(t *testing.T) {
 			d := got.Runtime
 			if d == nil || d.VersionState != instance.VersionSame || got.State != "Running" || d.Phase != phase || d.SupervisorPID != uint32(os.Getpid()) ||
 				d.ConfigState != instance.ConfigPending || !slices.Equal(d.ChangedKeys, []string{"arguments", "env"}) ||
+				d.StopMethod != "wm-close" || d.StopTimeout != "3.5s" ||
 				d.ConsecutiveText() != "0 / 5 次" || (d.RestartDelay == "5s") != (phase == instance.Waiting) ||
 				(d.ProcessPID != nil) != (phase == instance.Running) || (d.NextRestartAt != nil) != (phase == instance.Waiting) {
 				t.Fatalf("%s: %s", phase, out.String())
@@ -222,6 +228,7 @@ func TestInfoAndStatusRuntime(t *testing.T) {
 			}
 			text := out.String()
 			if !strings.Contains(text, d.PhaseText()) || !strings.Contains(text, d.BuildText()) ||
+				!strings.Contains(text, "wm-close，总超时 3.5s") ||
 				!strings.Contains(text, "连续重启") || !strings.Contains(text, "0 / 5 次") ||
 				strings.Contains(text, "本次延迟") != (phase == instance.Waiting) ||
 				!strings.Contains(text, "待重启（启动参数、环境变量）") ||
@@ -231,6 +238,14 @@ func TestInfoAndStatusRuntime(t *testing.T) {
 				t.Errorf("%s: %s", phase, text)
 			}
 		}
+	}
+}
+
+func TestRuntimeTextStopping(t *testing.T) {
+	d := &instance.Details{Runtime: instance.Runtime{Phase: instance.Stopping, StopMethod: "force", StopTimeout: "20s"}}
+	text := runtimeText(scheduler.Task{State: "Running"}, d, "\t")
+	if !strings.Contains(text, "正在停止") || !strings.Contains(text, "实例停止策略\tforce") || strings.Contains(text, "总超时") {
+		t.Fatal(text)
 	}
 }
 

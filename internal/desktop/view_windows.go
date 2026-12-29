@@ -128,7 +128,9 @@ func (m *manager) taskRow(row ui.ListRow, task scheduler.Task) {
 	t := c.Theme()
 	selected := row.Selected()
 	nameColor, stateColor := t.Text, t.TextMuted
-	if task.Active() {
+	if m.isStopping(task) {
+		stateColor = t.Warning
+	} else if task.Active() {
 		stateColor = t.Success
 	}
 	r := ui.Row(c.Key(task.Name)).FillWidth().MinHeight(33).Padding(4, 10)
@@ -152,12 +154,19 @@ func (m *manager) taskRow(row ui.ListRow, task scheduler.Task) {
 			ui.Box(c).Width(3).Height(17).Radius(2).Background(t.Accent).Margin(0, 7, 0, 0)
 		}
 		ui.Text(c, task.Name).Grow(1).Basis(0).SingleLine().TextColor(nameColor).Tooltip(task.Name)
-		ui.Text(c, stateText(task)).Width(58).TextAlign(ui.Center).TextColor(stateColor).FontSize(12)
+		ui.Text(c, m.stateText(task)).Width(58).TextAlign(ui.Center).TextColor(stateColor).FontSize(12)
 	})
 }
 
-func stateText(t scheduler.Task) string {
+func (m *manager) isStopping(t scheduler.Task) bool {
+	d := m.instances[t.Name]
+	return t.Active() && (m.stopping.matches(t.Name) || d != nil && d.Phase == instance.Stopping)
+}
+
+func (m *manager) stateText(t scheduler.Task) string {
 	switch {
+	case m.isStopping(t):
+		return "正在停止"
 	case t.State == "Queued":
 		return "排队中"
 	case t.Active():
@@ -220,14 +229,15 @@ type taskAction struct {
 
 func (m *manager) runActions(task scheduler.Task) []taskAction {
 	canRun := task.State == "Ready" || task.State == "Running" || task.State == "Queued"
+	active := task.Active() && !m.isStopping(task)
 	restart := "重启"
 	if m.restartPending(task) {
 		restart = "立即重启"
 	}
 	return []taskAction{
 		{"启动", "start", canRun && !task.Active()},
-		{"停止", "stop", task.Active() && task.State != "Unknown"},
-		{restart, "restart", canRun && task.Active()},
+		{"停止", "stop", active && task.State != "Unknown"},
+		{restart, "restart", canRun && active},
 	}
 }
 
@@ -243,12 +253,19 @@ func taskActions(task scheduler.Task) []taskAction {
 }
 
 func (m *manager) taskMenu(menu *ui.Menu, task scheduler.Task) {
-	for _, group := range [][]taskAction{m.runActions(task), taskActions(task)} {
+	force := taskAction{"强制停止", "force-stop", task.Active() && task.State != "Unknown"}
+	if m.stopping.matches(task.Name) {
+		force.command = "escalate-stop"
+		force.enabled = force.enabled && !m.stopping.forcing
+	}
+	run := append(m.runActions(task), force)
+	for _, group := range [][]taskAction{run, taskActions(task)} {
 		for _, op := range group {
 			if op.command == "edit" || op.command == "remove" {
 				menu.Separator()
 			}
-			if menu.Item(op.label).ID(op.command).Disabled(m.busy != "" || !op.enabled).Chosen() {
+			disabled := !op.enabled || m.busy != "" && op.command != "escalate-stop"
+			if menu.Item(op.label).ID(op.command).Disabled(disabled).Chosen() {
 				m.dispatch(op.command, task)
 			}
 		}
@@ -265,8 +282,10 @@ func (m *manager) details(c *ui.Context, task scheduler.Task) {
 	panel.Children(func() {
 		ui.Row(c).Gap(7).Margin(0, 0, 9, 0).Shrink(0).Children(func() {
 			ui.Text(c, task.Name).FontSize(18).FontWeight(600).SingleLine().Tooltip(task.Name)
-			state := ui.Text(c, stateText(task)).Shrink(0).TextColor(t.TextMuted)
-			if task.Active() {
+			state := ui.Text(c, m.stateText(task)).Shrink(0).TextColor(t.TextMuted)
+			if m.isStopping(task) {
+				state.TextColor(t.Warning)
+			} else if task.Active() {
 				state.TextColor(t.Success)
 			}
 			ui.Spacer(c)
@@ -292,7 +311,7 @@ func (m *manager) details(c *ui.Context, task scheduler.Task) {
 		body.Children(func() {
 			switch m.page {
 			case detailOverview:
-				overview(c, task, m.instances[task.Name])
+				m.overview(c, task)
 			case detailProcess:
 				m.process(c, task)
 			case detailCheck:
@@ -363,16 +382,29 @@ func instanceOverview(c *ui.Context, d *instance.Details) {
 	}
 }
 
-func overview(c *ui.Context, task scheduler.Task, details *instance.Details) {
+func (m *manager) overview(c *ui.Context, task scheduler.Task) {
+	cfg := task.Config
 	if task.Active() {
+		details := m.instances[task.Name]
+		if details != nil && m.stopping.matches(task.Name) {
+			copy := *details
+			copy.Phase, copy.NextRestartAt = instance.Stopping, nil
+			details = &copy
+		}
 		instanceOverview(c, details)
+		if details != nil && details.StopMethod != "" {
+			live := config.Config{StopMethod: details.StopMethod, StopTimeout: details.StopTimeout}
+			if stopSummary(live) != stopSummary(cfg) {
+				property(c, "当前停止策略", stopSummary(live))
+			}
+		}
 		ui.Divider(c)
 	}
-	cfg := task.Config
 	property(c, "目标程序", cfg.Executable)
 	property(c, "工作目录", cfg.Directory())
 	property(c, "登录自启", cfg.AutostartText())
 	property(c, "重启策略", restartSummary(cfg))
+	property(c, "停止策略", stopSummary(cfg))
 	ui.Divider(c)
 	property(c, "上次运行", cmp.Or(task.LastRun, "未知"))
 	result := "未知"

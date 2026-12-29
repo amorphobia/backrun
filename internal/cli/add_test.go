@@ -29,24 +29,26 @@ func TestAddOptionPositions(t *testing.T) {
 		t.Fatal(err)
 	}
 	const name, exe = "本地 服务", "worker.exe"
-	params := []string{"-a", "-D", "17s", "--restart=never", "--restart-limit", "0", "-m", "-s", "-d", "--help", "--", "", "a b", "x\"y"}
+	params := []string{"-a", "-D", "17s", "--restart=never", "--restart-limit", "0", "-m", "-s", "-d", "--stop-method", "force", "-T", "--help", "--", "", "a b", "x\"y"}
 	want := config.Config{
 		Executable: filepath.Join(cwd, exe), Arguments: params,
 		Description: "服务 A=B", Autostart: true, AutostartDelay: 90 * time.Second, WorkingDirectory: filepath.Join(cwd, "工作 目录"),
 		Stdin: filepath.Join(cwd, "in"), Stdout: filepath.Join(cwd, "out"), Stderr: filepath.Join(cwd, "err"),
 		Restart: "on-failure", RestartDelay: "500ms", RestartMaxDelay: "2s", RestartLimit: "3", RestartResetAfter: "30s",
+		StopMethod: "ctrl-c", StopTimeout: "1m30s",
 	}
 	long := []string{"--description", "服务 A=B", "--autostart", "--autostart-delay", "1m30s", "--working-directory", "工作 目录",
 		"--stdin", "in", "--stdout", "out", "--stderr", "err", "--restart", "on-failure", "--restart-delay", "500ms",
-		"--restart-max-delay", "2s", "--restart-limit", "3", "--restart-reset-after", "30s"}
+		"--restart-max-delay", "2s", "--restart-limit", "3", "--restart-reset-after", "30s",
+		"--stop-method", "ctrl-c", "--stop-timeout", "1m30s"}
 	short := []string{"-d", "服务 A=B", "-D", "90s", "-a", "-w", "工作 目录", "-i", "in", "-o", "out", "-e", "err",
-		"-r", "on-failure", "-m", "2s", "-n", "3", "-s", "30s", "-t", "500ms"}
+		"-r", "on-failure", "-m", "2s", "-n", "3", "-s", "30s", "-t", "500ms", "-T", "1m30s", "-S", "ctrl-c"}
 	for _, args := range [][]string{
 		slices.Concat([]string{name, exe}, long),
 		slices.Concat(short, []string{name, exe}),
 		slices.Concat([]string{name}, long, []string{exe}),
 		{"--autostart=true", "-m=2s", name, "--description=服务 A=B", "-w", "工作 目录", "--restart-limit=3", exe, "-D=1m30s",
-			"--stdin=in", "-o", "out", "--stderr=err", "--restart=on-failure", "-t", "500ms", "-s=30s"},
+			"--stdin=in", "-o", "out", "--stderr=err", "--restart=on-failure", "-t", "500ms", "-s=30s", "-S=ctrl-c", "--stop-timeout=1m30s"},
 	} {
 		input := slices.Concat([]string{"add"}, args, []string{"--"}, params)
 		got, err := Parse(input)
@@ -107,6 +109,10 @@ func TestAddInvalidOptions(t *testing.T) {
 		{"demo", "app.exe", "-m", "4s"}, {"demo", "app.exe", "-m", "2s", "-t", "3s"},
 		{"demo", "app.exe", "-n=-1"}, {"demo", "app.exe", "-s", "0s"},
 		{"demo", "-n", "1", "app.exe", "--restart-limit=2"},
+		{"demo", "-S", "auto", "app.exe", "--stop-method=force"},
+		{"demo", "app.exe", "-T=3s", "--stop-timeout", "5s"},
+		{"demo", "app.exe", "--stop-method=wm-quit"}, {"demo", "app.exe", "-S"},
+		{"demo", "app.exe", "-T=0s"}, {"demo", "app.exe", "--stop-timeout="},
 		{"demo", "app.exe", "-a", "target-arg"}, {"demo", "-a", "--", "app.exe"},
 	} {
 		if _, err := Parse(append([]string{"add"}, args...)); err == nil {

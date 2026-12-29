@@ -49,6 +49,7 @@ type taskEditor struct {
 	fixedName          bool
 	original, draft    config.Config
 	logonDelay         logonDelayInput
+	stop               stopInput
 	args               *argumentEditor
 	rules              []*editorRule
 	backoff, limited   restartToggle
@@ -60,6 +61,7 @@ func newTaskEditor(name string, cfg config.Config) *taskEditor {
 		originalName: name, name: name, fixedName: name != "",
 		original: cfg, draft: cfg, args: newArgumentEditor(slices.Clone(cfg.Arguments)),
 		logonDelay: newLogonDelayInput(cfg.AutostartDelay),
+		stop:       newStopInput(cfg),
 		backoff:    newRestartToggle(cfg.RestartMaxDelay != "", "1m"),
 		limited:    newRestartToggle(cfg.Limit() > 0, "5"),
 	}
@@ -76,6 +78,10 @@ func newImportEditor(name string, cfg config.Config) *taskEditor {
 }
 
 func (e *taskEditor) dirty() bool {
+	method, timeout, err := e.stop.values(e.original)
+	if err != nil || method != e.original.StopMethod || timeout != e.original.StopTimeout {
+		return true
+	}
 	delay, err := e.logonDelay.duration()
 	if err != nil || delay != e.original.AutostartDelay ||
 		e.name != e.originalName || e.args.dirty() || !reflect.DeepEqual(e.draft, e.original) ||
@@ -125,6 +131,10 @@ func (e *taskEditor) result() (string, config.Config, error) {
 	}
 	cfg.Restart, cfg.RestartDelay = d.Restart, d.RestartDelay
 	cfg.RestartMaxDelay, cfg.RestartLimit, cfg.RestartResetAfter = d.RestartMaxDelay, d.RestartLimit, d.RestartResetAfter
+	cfg.StopMethod, cfg.StopTimeout, err = e.stop.values(e.original)
+	if err != nil {
+		return fail(pageRestart, err)
+	}
 	for _, opt := range []struct {
 		page       int
 		key, value string
@@ -166,9 +176,9 @@ func (e *taskEditor) result() (string, config.Config, error) {
 }
 
 func (e *taskEditor) view(c *ui.Context, w *mygo.Window) {
-	tabs(c, &e.page, "基本设置", "重启策略", "标准流", "环境变量")
+	tabs(c, &e.page, "基本设置", "重启与停止", "标准流", "环境变量")
 	body := ui.Scroll(c.Key(e.page)).Grow(1).FillWidth().Padding(16).Gap(11)
-	if _, h := c.Size(); (e.page == pageBasic || e.page == pageRestart) && h < 410 {
+	if _, h := c.Size(); e.page == pageRestart || e.page == pageBasic && h < 410 {
 		body.Padding(10, 16).Gap(6)
 	}
 	body.Children(func() {
@@ -177,6 +187,8 @@ func (e *taskEditor) view(c *ui.Context, w *mygo.Window) {
 			e.basic(c, w)
 		case pageRestart:
 			e.restart(c)
+			ui.Divider(c)
+			e.stop.view(c, e.original)
 		case pageStreams:
 			e.streams(c, w)
 		case pageEnvironment:

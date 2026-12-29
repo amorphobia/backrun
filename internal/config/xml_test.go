@@ -14,12 +14,14 @@ func TestXMLRoundTrip(t *testing.T) {
 		WorkingDirectory: `D:\work`, Stdin: `D:\in`, Stdout: `D:\out`, Stderr: `D:\err`,
 		Restart: "on-failure", RestartDelay: "3s",
 		RestartMaxDelay: "1m", RestartLimit: "3", RestartResetAfter: "120s",
+		StopMethod: "ctrl-c", StopTimeout: "1250ms",
 	}
 	data, err := Encode(c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(data, `<Backrun xmlns="urn:backrun:task" version="1">`) || strings.Contains(data, c.Description) || strings.Contains(data, "Autostart") {
+	if !strings.HasPrefix(data, `<Backrun xmlns="urn:backrun:task" version="1">`) || strings.Contains(data, c.Description) || strings.Contains(data, "Autostart") ||
+		!strings.Contains(data, "<Stop><Method>ctrl-c</Method><Timeout>1250ms</Timeout></Stop>") {
 		t.Fatalf("incorrect task data %q", data)
 	}
 	c.Description, c.Autostart = "", false
@@ -32,7 +34,7 @@ func TestXMLRoundTrip(t *testing.T) {
 func TestXMLDefaults(t *testing.T) {
 	c := Config{Executable: `C:\a.exe`}
 	data, err := Encode(c)
-	if err != nil || strings.Contains(data, "Restart") || strings.Contains(data, "WorkingDirectory") {
+	if err != nil || strings.Contains(data, "Restart") || strings.Contains(data, "WorkingDirectory") || strings.Contains(data, "<Stop") {
 		t.Fatalf("unexpected defaults %q, error %v", data, err)
 	}
 	got, err := Decode(data)
@@ -95,6 +97,12 @@ func TestXMLRejectsUnknownOrCorruptData(t *testing.T) {
 		"negative limit":        start + process + "<Restart><Limit>-1</Limit></Restart>" + end,
 		"empty reset duration":  start + process + "<Restart><ResetAfter/></Restart>" + end,
 		"zero reset duration":   start + process + "<Restart><ResetAfter>0s</ResetAfter></Restart>" + end,
+		"unknown stop method":   start + process + "<Stop><Method>wm-quit</Method></Stop>" + end,
+		"empty stop method":     start + process + "<Stop><Method/></Stop>" + end,
+		"zero stop timeout":     start + process + "<Stop><Timeout>0s</Timeout></Stop>" + end,
+		"repeated stop":         start + process + "<Stop/><Stop/>" + end,
+		"repeated timeout":      start + process + "<Stop><Timeout>1s</Timeout><Timeout>2s</Timeout></Stop>" + end,
+		"misplaced method":      start + process + "<Restart><Method>ctrl-c</Method></Restart>" + end,
 		"directive":             "<!DOCTYPE Backrun>" + good,
 	} {
 		t.Run(name, func(t *testing.T) {

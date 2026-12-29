@@ -71,21 +71,22 @@ func fingerprints(c config.Config) []byte {
 	return result
 }
 
-// The three numeric retry settings are carried separately to preserve
-// the configV1 field order.
-type retrySettings struct {
-	maxDelay   time.Duration
-	limit      uint64
-	resetAfter time.Duration
+// Settings also used for live reporting are kept outside configV1.
+type liveSettings struct {
+	maxDelay    time.Duration
+	limit       uint64
+	resetAfter  time.Duration
+	stopMethod  string
+	stopTimeout time.Duration
 }
 
-func retryConfig(c config.Config) retrySettings {
-	return retrySettings{c.MaxDelay(), c.Limit(), c.ResetAfter()}
+func settings(c config.Config) liveSettings {
+	return liveSettings{c.MaxDelay(), c.Limit(), c.ResetAfter(), c.StopMode(), c.StopDelay()}
 }
 
 // A nil slice means that comparison was unavailable.
 // An empty, non-nil slice means that every process setting matches.
-func changes(before []byte, retry retrySettings, saved config.Config) []string {
+func changes(before []byte, live liveSettings, saved config.Config) []string {
 	after := fingerprints(saved)
 	if len(before) != len(processFields)*sha256.Size || len(after) != len(before) {
 		return nil
@@ -97,19 +98,25 @@ func changes(before []byte, retry retrySettings, saved config.Config) []string {
 			keys = append(keys, field.key)
 		}
 	}
-	if retry.maxDelay != saved.MaxDelay() {
+	if live.maxDelay != saved.MaxDelay() {
 		keys = append(keys, "restart-max-delay")
 	}
-	if retry.limit != saved.Limit() {
+	if live.limit != saved.Limit() {
 		keys = append(keys, "restart-limit")
 	}
-	if retry.resetAfter != saved.ResetAfter() {
+	if live.resetAfter != saved.ResetAfter() {
 		keys = append(keys, "restart-reset-after")
+	}
+	if live.stopMethod != saved.StopMode() {
+		keys = append(keys, "stop-method")
+	}
+	if live.stopTimeout != saved.StopDelay() {
+		keys = append(keys, "stop-timeout")
 	}
 	return keys
 }
 
 // ChangedKeys compares two saved definitions using the same rules as a live read.
 func ChangedKeys(before, after config.Config) []string {
-	return changes(fingerprints(before), retryConfig(before), after)
+	return changes(fingerprints(before), settings(before), after)
 }

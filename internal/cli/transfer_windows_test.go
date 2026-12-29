@@ -54,6 +54,7 @@ func TestTransferOutput(t *testing.T) {
 		Executable: `C:\app.exe`, Arguments: []string{"private-arg", ""}, AutostartDelay: 30 * time.Second,
 		Environment: []config.EnvVar{{Name: "MODE", Value: "private-env"}},
 		Restart:     "on-failure", RestartMaxDelay: "2m", RestartLimit: "4", RestartResetAfter: "3m",
+		StopMethod: "ctrl-c", StopTimeout: "30s",
 	}}
 	var out bytes.Buffer
 	if err := previewImport(&out, task, "新建"); err != nil {
@@ -62,7 +63,8 @@ func TestTransferOutput(t *testing.T) {
 	if strings.Contains(out.String(), "private") || !strings.Contains(out.String(), "MODE") || !strings.Contains(out.String(), task.Config.Executable) {
 		t.Fatalf("bad preview: %q", out.String())
 	}
-	for _, row := range []string{"登录自启    关闭，保留延迟 30 秒", "最大延迟    2m", "重启上限    4 次", "稳定时长    3m"} {
+	for _, row := range []string{"登录自启    关闭，保留延迟 30 秒", "最大延迟    2m", "重启上限    4 次", "稳定时长    3m",
+		"停止方式    ctrl-c", "停止超时    30s"} {
 		if !strings.Contains(out.String(), row) {
 			t.Errorf("preview missing %q: %s", row, out.String())
 		}

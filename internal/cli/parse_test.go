@@ -60,6 +60,9 @@ func TestParseCommands(t *testing.T) {
 		{[]string{"get", name, "restart-reset-after"}, Request{Command: "get", Name: name, Key: "restart-reset-after"}},
 		{[]string{"set", name, "restart-max-delay", "2s"}, Request{Command: "set", Name: name, Key: "restart-max-delay", Value: "2s"}},
 		{[]string{"reset", name, "restart-limit"}, Request{Command: "reset", Name: name, Key: "restart-limit"}},
+		{[]string{"get", name, "stop-method"}, Request{Command: "get", Name: name, Key: "stop-method"}},
+		{[]string{"set", name, "stop-timeout", "900ms"}, Request{Command: "set", Name: name, Key: "stop-timeout", Value: "900ms"}},
+		{[]string{"reset", name, "stop-timeout"}, Request{Command: "reset", Name: name, Key: "stop-timeout"}},
 		{[]string{"get", name, "executable"}, Request{Command: "get", Name: name, Key: "executable"}},
 		{[]string{"get", name, "arguments"}, Request{Command: "get", Name: name, Key: "arguments"}},
 		{[]string{"set", name, "executable", `.\工具 A\app.exe`}, Request{Command: "set", Name: name, Key: "executable", Value: `.\工具 A\app.exe`}},
@@ -77,6 +80,31 @@ func TestParseCommands(t *testing.T) {
 		r, err := Parse([]string{command, name})
 		if err != nil || r.Command != command || r.Name != name {
 			t.Errorf("%s: got %#v, %v", command, r, err)
+		}
+	}
+}
+
+func TestForceStopAndRestart(t *testing.T) {
+	for _, command := range []string{"stop", "restart"} {
+		for _, option := range []string{"-f", "--force"} {
+			for _, args := range [][]string{{command, "demo", option}, {command, option, "demo"}} {
+				r, err := Parse(args)
+				if err != nil || r.Name != "demo" || !r.Force || r.Command != command {
+					t.Errorf("%v: %+v, %v", args, r, err)
+				}
+			}
+			r, err := Parse([]string{command, "--", option})
+			if err != nil || r.Force || r.Name != option {
+				t.Errorf("expected literal task name %q: %+v, %v", option, r, err)
+			}
+		}
+		for _, args := range [][]string{{command, "-f"}, {command, "-f", "demo", "--force"}, {command, "demo", "--force=false"}} {
+			if _, err := Parse(args); err == nil {
+				t.Errorf("accepted %v", args)
+			}
+		}
+		if !strings.Contains(HelpFor(command), "-f, --force") || !strings.Contains(HelpFor(command), "WM_CLOSE") {
+			t.Errorf("incomplete help for %s", command)
 		}
 	}
 }
@@ -280,7 +308,7 @@ func TestOptionAliases(t *testing.T) {
 			}
 			seen[opt.long], seen[opt.short] = true, true
 			var tail []string
-			if (c.name == "info" || c.name == "status" || c.name == "check" || c.name == "repair" || c.name == "log") && opt != helpOption && opt.long != "--all" {
+			if slices.Contains([]string{"info", "status", "check", "repair", "log", "stop", "restart"}, c.name) && opt != helpOption && opt.long != "--all" {
 				tail = []string{"demo"}
 			}
 			if c.name == "events" && opt.long == "--limit" {
@@ -387,6 +415,7 @@ func TestParseInvalid(t *testing.T) {
 		{"set", "x", "restart-delay", "0s"}, {"set", "x", "autostart", "yes"},
 		{"set", "x", "autostart-delay", "-1s"}, {"set", "x", "autostart-delay", "500ms"},
 		{"set", "x", "restart-max-delay", ""}, {"set", "x", "restart-limit", "1.5"}, {"set", "x", "restart-reset-after", "0s"},
+		{"set", "x", "stop-method", "wm-quit"}, {"set", "x", "stop-timeout", "0s"}, {"start", "x", "--force"},
 		{"run"}, {"stop", ""}, {"restart", "x", "y"}, {"status", " x"}, {"remove", `a\b`},
 	} {
 		if _, err := Parse(args); err == nil {

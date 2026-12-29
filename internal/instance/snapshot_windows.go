@@ -43,9 +43,10 @@ type snapshot struct {
 }
 
 type Publisher struct {
-	handle windows.Handle
-	view   uintptr
-	data   snapshot
+	handle      windows.Handle
+	view        uintptr
+	data        snapshot
+	stop, force windows.Handle
 }
 
 func created(process windows.Handle) int64 {
@@ -94,6 +95,9 @@ func Publish(name string, cfg config.Config) *Publisher {
 	p.data.ExeSHA256 = version.ExecutableSHA256()
 	p.data.Created = created(windows.CurrentProcess())
 	p.data.SupervisorPID = windows.GetCurrentProcessId()
+	p.data.StopMethod, p.data.StopTimeout = cfg.StopMode(), cfg.StopDelay().String()
+	p.stop = newSignal(&attr, key, &p.data, "stop")
+	p.force = newSignal(&attr, key, &p.data, "force")
 	p.data.Fingerprints = fingerprints(cfg)
 	p.data.MaxDelay, p.data.ResetAfter = cfg.MaxDelay(), cfg.ResetAfter()
 	p.data.RestartLimit = new(cfg.Limit())
@@ -102,6 +106,12 @@ func Publish(name string, cfg config.Config) *Publisher {
 
 func (p *Publisher) Close() {
 	if p != nil && p.view != 0 {
+		for _, h := range []windows.Handle{p.stop, p.force} {
+			if h != 0 {
+				windows.CloseHandle(h)
+			}
+		}
+		p.stop, p.force = 0, 0
 		windows.UnmapViewOfFile(p.view)
 		windows.CloseHandle(p.handle)
 		p.view = 0
@@ -167,22 +177,30 @@ func (p *Publisher) send() {
 
 // Read never creates an object. Only accept a snapshot owned by the current
 // user and published by a still-live supervisor.
-func Read(name string, saved config.Config) *Details {
+func readSnapshot(name string) *snapshot {
 	var page [pageSize]byte
 	if !readPage(name, &page) {
 		return nil
 	}
-	s := decode(page[:])
+	return decode(page[:])
+}
+
+func Read(name string, saved config.Config) *Details {
+	s := readSnapshot(name)
 	if s == nil {
 		return nil
 	}
 	d := &Details{Runtime: s.Runtime, VersionState: s.versionState(version.ExecutableSHA256())}
 	// Missing retry counters imply fixed delay and unlimited restarts.
-	retry := retryConfig(config.Config{})
+	live := settings(config.Config{})
 	if s.RestartLimit != nil {
-		retry = retrySettings{s.MaxDelay, *s.RestartLimit, s.ResetAfter}
+		live.maxDelay, live.limit, live.resetAfter = s.MaxDelay, *s.RestartLimit, s.ResetAfter
 	}
-	d.ChangedKeys = changes(s.Fingerprints, retry, saved)
+	if s.StopMethod != "" {
+		live.stopMethod = s.StopMethod
+		live.stopTimeout, _ = time.ParseDuration(s.StopTimeout)
+	}
+	d.ChangedKeys = changes(s.Fingerprints, live, saved)
 	switch {
 	case d.ChangedKeys == nil:
 		d.ConfigState = ConfigUnknown
@@ -217,12 +235,7 @@ func readPage(name string, page *[pageSize]byte) bool {
 	}
 	h := windows.Handle(raw)
 	defer windows.CloseHandle(h)
-	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-	if err != nil {
-		return false
-	}
-	owner, _, err := sd.Owner()
-	if err != nil || owner == nil || !sid.Equals(owner) {
+	if !ownedBy(h, sid) {
 		return false
 	}
 	view, err := windows.MapViewOfFile(h, windows.FILE_MAP_READ, 0, 0, pageSize)
@@ -232,6 +245,15 @@ func readPage(name string, page *[pageSize]byte) bool {
 	defer windows.UnmapViewOfFile(view)
 	var n uintptr
 	return windows.ReadProcessMemory(windows.CurrentProcess(), view, &page[0], pageSize, &n) == nil && n == pageSize
+}
+
+func ownedBy(h windows.Handle, sid *windows.SID) bool {
+	sd, err := windows.GetSecurityInfo(h, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return false
+	}
+	owner, _, err := sd.Owner()
+	return err == nil && owner != nil && sid.Equals(owner)
 }
 
 func decode(page []byte) *snapshot {
@@ -253,6 +275,10 @@ func decode(page []byte) *snapshot {
 		}
 	case Waiting:
 		if s.ProcessPID != nil || s.NextRestartAt == nil || s.UptimeSeconds < 0 {
+			return nil
+		}
+	case Stopping:
+		if s.NextRestartAt != nil {
 			return nil
 		}
 	default:

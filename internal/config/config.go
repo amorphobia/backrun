@@ -27,6 +27,8 @@ type Config struct {
 	RestartMaxDelay       string
 	RestartLimit          string
 	RestartResetAfter     string
+	StopMethod            string
+	StopTimeout           string
 }
 
 func ValidateName(name string) error {
@@ -148,6 +150,32 @@ func (c Config) ResetAfter() time.Duration {
 	return d
 }
 
+func (c Config) StopMode() string {
+	return cmp.Or(c.StopMethod, "auto")
+}
+
+// StopDelay is the total grace period across all stop methods.
+func (c Config) StopDelay() time.Duration {
+	if c.StopTimeout == "" {
+		return 10 * time.Second
+	}
+	d, _ := time.ParseDuration(c.StopTimeout)
+	return d
+}
+
+// ValidateStop checks the timeout even when force temporarily disables it.
+func (c Config) ValidateStop() error {
+	switch c.StopMode() {
+	case "auto", "ctrl-c", "wm-close", "force":
+	default:
+		return errors.New("stop-method 仅支持 auto、ctrl-c、wm-close、force")
+	}
+	if c.StopDelay() <= 0 {
+		return errors.New("stop-timeout 需要正时长，如 10s")
+	}
+	return nil
+}
+
 // RetryDelay takes the number of consecutive retries already started.
 // Compare before multiplying so even a very long sequence cannot overflow.
 func (c Config) RetryDelay(consecutive uint64) time.Duration {
@@ -195,7 +223,10 @@ func (c Config) Validate() error {
 	if c.AutostartDelay < 0 || c.AutostartDelay%time.Second != 0 {
 		return errAutostartDelay
 	}
-	return c.ValidateRestart()
+	if err := c.ValidateRestart(); err != nil {
+		return err
+	}
+	return c.ValidateStop()
 }
 
 // ValidateRestart checks a complete restart policy independently of the target.
@@ -261,6 +292,8 @@ func (c Config) Settings() []Setting {
 		{"restart-max-delay", c.RestartMaxDelay, c.RestartMaxDelay == ""},
 		{"restart-limit", cmp.Or(c.RestartLimit, "0"), c.Limit() == 0},
 		{"restart-reset-after", cmp.Or(c.RestartResetAfter, "1m"), c.ResetAfter() == defaults.ResetAfter()},
+		{"stop-method", c.StopMode(), c.StopMode() == defaults.StopMode()},
+		{"stop-timeout", cmp.Or(c.StopTimeout, defaults.StopDelay().String()), c.StopDelay() == defaults.StopDelay()},
 	}
 }
 
@@ -320,15 +353,19 @@ func (c Config) With(key string, value *string) (Config, error) {
 			"stdin": &c.Stdin, "stdout": &c.Stdout, "stderr": &c.Stderr,
 		}
 		*target[key] = s
-	case "restart", "restart-delay", "restart-max-delay", "restart-limit", "restart-reset-after":
+	case "restart", "restart-delay", "restart-max-delay", "restart-limit", "restart-reset-after", "stop-method", "stop-timeout":
 		if value != nil && s == "" {
 			return c, fmt.Errorf("%s 不能为空，恢复默认值请使用 reset", key)
 		}
 		target := map[string]*string{
 			"restart": &c.Restart, "restart-delay": &c.RestartDelay, "restart-max-delay": &c.RestartMaxDelay,
 			"restart-limit": &c.RestartLimit, "restart-reset-after": &c.RestartResetAfter,
+			"stop-method": &c.StopMethod, "stop-timeout": &c.StopTimeout,
 		}
 		*target[key] = s
+		if key == "stop-method" || key == "stop-timeout" {
+			return c, c.ValidateStop()
+		}
 		return c, c.validateRestartFields()
 	default:
 		return c, fmt.Errorf("未知配置项 %q，请查看 backrun help set", key)

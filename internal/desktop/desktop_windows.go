@@ -54,12 +54,20 @@ type manager struct {
 	outputs                  outputActions
 	warnings                 []error
 	busy, message            string
+	stopping                 *pendingStop
 	loadErr                  error
 	refreshing               bool
 	refreshID                uint64
 	nextRefresh              time.Time
 	dispatch                 func(string, scheduler.Task)
 }
+
+type pendingStop struct {
+	name    string
+	forcing bool
+}
+
+func (s *pendingStop) matches(name string) bool { return s != nil && s.name == name }
 
 func newManager() *manager {
 	m := &manager{selected: -1}
@@ -69,13 +77,33 @@ func newManager() *manager {
 	m.list.Label = func(i int) string { return m.tasks[i].Name }
 	// Dispatch outside the frame. Native dialogs can run a nested event loop.
 	m.dispatch = func(action string, t scheduler.Task) {
+		pending := m.stopping
 		m.window.Update(func() {
-			if !m.window.IsDestroyed() && m.busy == "" && !m.editing {
+			if m.window.IsDestroyed() || m.editing {
+				return
+			}
+			if action == "escalate-stop" {
+				m.escalateStop(pending, t.Name)
+			} else if m.busy == "" {
 				m.perform(action, t)
 			}
 		})
 	}
 	return m
+}
+
+// Only signal an already stopping supervisor. A scheduler fallback could kill
+// the new instance after restart. The original worker owns completion and UI.
+func (m *manager) escalateStop(pending *pendingStop, name string) {
+	if pending != m.stopping || !pending.matches(name) || pending.forcing {
+		return
+	}
+	pending.forcing = true
+	go func() {
+		if !instance.RequestStop(name, true, nil) {
+			m.window.Update(func() { pending.forcing = false })
+		}
+	}()
 }
 
 func (m *manager) current() scheduler.Task {
@@ -219,27 +247,36 @@ func (m *manager) perform(action string, t scheduler.Task) {
 		if confirm(m.window, "删除任务“"+t.Name+"”？", "只删除任务定义。程序、工作目录和日志文件会保留。", "删除") {
 			m.change(action, t)
 		}
-	case "start", "stop", "restart":
+	case "start", "stop", "restart", "force-stop":
 		m.change(action, t)
 	}
 }
 
 func (m *manager) change(action string, t scheduler.Task) {
 	m.busy = "正在处理“" + t.Name + "”…"
+	if t.Active() && (action == "stop" || action == "force-stop" || action == "restart") {
+		// Polling pauses during writes. Keep the pending state local to
+		// this task until the worker finishes and refreshes the snapshot.
+		m.stopping = &pendingStop{name: t.Name, forcing: action == "force-stop"}
+		m.busy = "正在停止“" + t.Name + "”…"
+	}
 	m.writing = true
 	go func() {
 		s, err := core.Open(action, t.Name)
 		if err == nil {
-			if action == "remove" {
+			switch action {
+			case "remove":
 				err = s.RemoveUnchanged(t)
-			} else {
+			case "force-stop":
+				_, err = s.ControlForceUnchanged(t, "stop")
+			default:
 				_, err = s.ControlUnchanged(t, action)
 			}
 			s.Close()
 		}
 		m.window.Update(func() {
 			m.writing = false
-			m.busy = ""
+			m.busy, m.stopping = "", nil
 			if m.window.IsDestroyed() {
 				return
 			}
@@ -247,7 +284,7 @@ func (m *manager) change(action string, t scheduler.Task) {
 			if err != nil {
 				showError(m.window, "执行 "+action, err)
 			} else {
-				m.message = t.Name + " · " + map[string]string{"remove": "已删除", "start": "已请求启动", "stop": "已停止", "restart": "已请求重启"}[action]
+				m.message = t.Name + " · " + map[string]string{"remove": "已删除", "start": "已请求启动", "stop": "已停止", "force-stop": "已强制停止", "restart": "已请求重启"}[action]
 				delete(m.instances, t.Name)
 			}
 			m.checks = nil

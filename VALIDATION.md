@@ -2,6 +2,15 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-29 0.18 停止方式和超时
+
+- 在 `bc467cb` 基础上执行 `go generate .` 并构建到独立目录。CLI 和 Windows 版本资源均为 `0.18.0`，EXE 为 12,921,344 字节，SHA-256 为 `8c392c7c9d7bf6579ffb82ab12f31e4930503ace15e505e8a7324a0b93c0d01e`。未替换原有 EXE，未对既有任务执行启停。
+- 全量 Go 测试、`go vet ./...`、`go vet ./assets/generate.go` 和 core、instance、config、cli、supervisor、desktop 的竞态检测通过。隔离测试验证 Ctrl+C 跳过有外部进程的控制台，`WM_CLOSE` 只投递给受管窗口，同时具有控制台和窗口的目标在 4 秒总超时下约 2 秒后收到第二阶段消息。没有控制台时跳过第一阶段。模拟监管器无响应时，强制信号能中断控制端的长等待。
+- [T02](scripts/Test-Terminal.ps1) 在 Windows PowerShell、PowerShell 7 和 CMD 验证终端行为。全局和 22 个子命令的帮助一致。非法停止方式、零超时、重复强制选项和缺少任务名均返回 2。
+- Windows 11 普通账户下的 [T03、T05、T07、T08、T14、T16、T20、T22、T23、T24、T26、T27、T28、T29](integration/Test-Windows.ps1) 通过。收紧自动重试与手动停止的互斥范围后，用最终构建复测 T08、T20、T22、T24、T29 通过。
+- T29 使用临时任务验证四种停止方式、配置快照、XML 往返、停止事件和重启顺序。只有控制台时，清理耗时 1.4 秒的程序能用满 2 秒总预算。等待一个任务停止时可以创建和删除另一任务，也可以在第二个终端强制结束等待。重启等待期间更改任务定义后，原命令返回 1，未启动新实例。
+- MyGo 离线测试覆盖两套样式、125% 字号、停止超时单位、禁用控件、当前与已保存的策略，以及在同一窗口中强制结束等待。未在 Windows Server 2022 上实测。
+
 ## 2026-12-29 监管器共享内存扩容
 
 - 每个监管器使用 4 KiB 共享内存，名称保留 `v1`，不支持与 1 KiB 版本混用。基于 `0e4bcc6` 加本次修改执行 `go generate .` 并构建，版本为 `0.17.0`，EXE 为 12,846,592 字节，SHA-256 为 `5201048d92e3fefcbb166f670419422d86318b18c0d95b68f33a046ee71d4152`。

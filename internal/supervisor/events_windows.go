@@ -28,10 +28,18 @@ func newEvents(name string) *events {
 	return &events{name: name, write: eventlog.Write}
 }
 
-// Stopped is reported by the controller because Task Scheduler terminates
-// the supervisor itself without giving it a chance to report a manual stop.
+// The controller confirms the scheduler state and the supervisor's exit.
 func Stopped(name string) {
 	newEvents(name).emit(eventlog.Stopped, "已通过 Backrun 停止任务")
+}
+
+// SchedulerStop records a stop that bypassed the supervisor.
+func SchedulerStop(name string, forced bool) {
+	if forced {
+		newEvents(name).emit(eventlog.ForcedStop, "已按请求通过任务计划程序强制停止")
+	} else {
+		newEvents(name).emit(eventlog.StopFallback, "监管器不可用或未响应，已通过任务计划程序强制停止")
+	}
 }
 
 func (e *events) fail(f *failure) uint32 {

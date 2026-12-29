@@ -20,6 +20,9 @@ func TestExportRoundTrip(t *testing.T) {
 		{Executable: `D:\worker.exe`, RestartLimit: "2"},
 		{Executable: `D:\worker.exe`, RestartMaxDelay: "50s"},
 		{Executable: `D:\worker.exe`, RestartResetAfter: "20s"},
+		{Executable: `D:\worker.exe`, StopMethod: "ctrl-c"},
+		{Executable: `D:\worker.exe`, StopTimeout: "250ms"},
+		{Executable: `D:\worker.exe`, StopMethod: "force", StopTimeout: "1m30s"},
 		{
 			Description: "  说明 & <测试>\r\n尾部 ", Autostart: true,
 			Executable: `D:\测试 & 工具\worker.exe`, WorkingDirectory: `D:\测试 目录`,
@@ -109,6 +112,8 @@ func TestExportValidation(t *testing.T) {
 		"unknown":       exportStart + name + process + "<SECRET/>" + exportEnd,
 		"max delay":     exportStart + name + process + "<Restart><MaxDelay>2s</MaxDelay></Restart>" + exportEnd,
 		"bad limit":     exportStart + name + process + "<Restart><Limit>SECRET</Limit></Restart>" + exportEnd,
+		"bad method":    exportStart + name + process + "<Stop><Method>SECRET</Method></Stop>" + exportEnd,
+		"bad timeout":   exportStart + name + process + "<Stop><Timeout>-10s</Timeout></Stop>" + exportEnd,
 		"bad rule":      exportStart + name + process + `<Environment><Unset name="A">SECRET</Unset></Environment>` + exportEnd,
 		"multiple":      good + good,
 		"mixed":         good + "SECRET",

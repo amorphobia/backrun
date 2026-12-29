@@ -40,13 +40,34 @@ func runOnce(c config.Config, env []uint16, log *events, round *attempt) (uint32
 		return 0, &failure{eventlog.Job, "SetInformationJobObject", err}
 	}
 
+	var release func()
+	if round.consecutive > 0 {
+		release, err = round.guard(round.live.StopHandle())
+		if err != nil {
+			if round.live.WaitStop(0) {
+				return 0, nil
+			}
+			return 0, &failure{eventlog.Config, "等待重启许可", err}
+		}
+	}
 	process, f := launch(c, std, job, env, round)
+	if release != nil {
+		release()
+	}
 	if f != nil {
 		return 0, f
 	}
 	defer windows.CloseHandle(process)
 	log.emit(eventlog.Started, "目标进程已启动")
-	if _, err := windows.WaitForSingleObject(process, windows.INFINITE); err != nil {
+	if stop := round.live.StopHandle(); stop != 0 {
+		state, err := windows.WaitForMultipleObjects([]windows.Handle{stop, process}, false, windows.INFINITE)
+		if err != nil {
+			return 0, &failure{eventlog.Process, "等待首进程或停止请求", err}
+		}
+		if state == windows.WAIT_OBJECT_0 {
+			return 0, round.stopJob(job, c, log)
+		}
+	} else if _, err := windows.WaitForSingleObject(process, windows.INFINITE); err != nil {
 		return 0, &failure{eventlog.Process, "WaitForSingleObject", err}
 	}
 	var code uint32
@@ -64,7 +85,9 @@ func runOnce(c config.Config, env []uint16, log *events, round *attempt) (uint32
 			return code, nil
 		}
 		round.live.HandedOff()
-		time.Sleep(100 * time.Millisecond)
+		if round.live.WaitStop(100 * time.Millisecond) {
+			return 0, round.stopJob(job, c, log)
+		}
 	}
 }
 

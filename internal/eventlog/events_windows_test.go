@@ -34,8 +34,8 @@ func TestLevels(t *testing.T) {
 		key, text string
 	}{
 		{[]uint32{Config, Process, Job, Stream, RestartLimit, CLIFailed, GUIFailed}, windows.EVENTLOG_ERROR_TYPE, 2, "error", "错误"},
-		{[]uint32{Exit, Restart}, windows.EVENTLOG_WARNING_TYPE, 3, "warning", "警告"},
-		{[]uint32{Started, Completed, Stopped}, windows.EVENTLOG_INFORMATION_TYPE, 4, "info", "信息"},
+		{[]uint32{Exit, Restart, StopFallback}, windows.EVENTLOG_WARNING_TYPE, 3, "warning", "警告"},
+		{[]uint32{Started, Completed, Stopped, GracefulStop, ForcedStop}, windows.EVENTLOG_INFORMATION_TYPE, 4, "info", "信息"},
 		{[]uint32{ProgramStarted, ProgramExited, TaskCreated, TaskUpdated, TaskDeleted}, windows.EVENTLOG_INFORMATION_TYPE, 4, "info", "信息"},
 	} {
 		for _, id := range tc.ids {

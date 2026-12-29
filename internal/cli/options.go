@@ -94,7 +94,7 @@ func (r *Request) parseMixed(cmd *commandHelp, args []string) error {
 			return errors.New("list 不接受任务名")
 		}
 		return nil
-	case "info", "status", "check", "repair", "events", "log":
+	case "info", "status", "check", "repair", "events", "log", "stop", "restart":
 		if r.All {
 			if len(operands) != 0 {
 				return errors.New("--all 不能与任务名同时使用")

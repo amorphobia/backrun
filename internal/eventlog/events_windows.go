@@ -20,12 +20,15 @@ const (
 	Stream       = 104
 	RestartLimit = 105
 
-	Exit    = 201
-	Restart = 202
+	Exit         = 201
+	Restart      = 202
+	StopFallback = 203
 
-	Started   = 301
-	Completed = 302
-	Stopped   = 303
+	Started      = 301
+	Completed    = 302
+	Stopped      = 303
+	GracefulStop = 304
+	ForcedStop   = 305
 
 	// IDs 400–599 belong to Backrun itself. Task names, including
 	// "Backrun" and "system", remain ordinary task names.
@@ -65,9 +68,9 @@ func (e Entry) LevelText() string {
 // returned by the newer Windows Event Log query API.
 func eventType(id uint32) uint16 {
 	switch id {
-	case Exit, Restart:
+	case Exit, Restart, StopFallback:
 		return windows.EVENTLOG_WARNING_TYPE
-	case Started, Completed, Stopped, ProgramStarted, ProgramExited, TaskCreated, TaskUpdated, TaskDeleted:
+	case Started, Completed, Stopped, GracefulStop, ForcedStop, ProgramStarted, ProgramExited, TaskCreated, TaskUpdated, TaskDeleted:
 		return windows.EVENTLOG_INFORMATION_TYPE
 	default:
 		return windows.EVENTLOG_ERROR_TYPE

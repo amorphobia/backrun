@@ -104,7 +104,7 @@ func discardEvents() *events {
 	return &events{write: func(uint32, string) error { return windows.ERROR_ACCESS_DENIED }}
 }
 
-func allowRetry() error { return nil }
+func allowRetry(windows.Handle) (func(), error) { return nil, nil }
 
 func read(t *testing.T, path string) string {
 	t.Helper()
@@ -305,7 +305,7 @@ func TestRetryLimit(t *testing.T) {
 			c := helper(t, t.TempDir(), tc.action, "1ms")
 			c.Restart, c.RestartDelay, c.RestartLimit = tc.policy, "10ms", "1"
 			c.RestartResetAfter = "1h"
-			var retries, exhausted int
+			var retries, released, exhausted int
 			log := &events{write: func(id uint32, msg string) error {
 				switch id {
 				case eventlog.Restart:
@@ -320,15 +320,15 @@ func TestRetryLimit(t *testing.T) {
 				}
 				return windows.ERROR_ACCESS_DENIED
 			}}
-			code := run(c, log, nil, func() error {
+			code := run(c, log, nil, func(windows.Handle) (func(), error) {
 				retries++
 				if retries > 1 {
-					return windows.ERROR_TIMEOUT
+					return nil, windows.ERROR_TIMEOUT
 				}
-				return nil
+				return func() { released++ }, nil
 			})
-			if code != tc.code || retries != 1 || exhausted != 1 {
-				t.Errorf("exit %d, retries %d, exhausted events %d", code, retries, exhausted)
+			if code != tc.code || retries != 1 || released != 1 || exhausted != 1 {
+				t.Errorf("exit %d, retries %d, releases %d, exhausted events %d", code, retries, released, exhausted)
 			}
 		})
 	}
@@ -339,7 +339,7 @@ func TestBlockedRetry(t *testing.T) {
 	c := helper(t, dir, "retry")
 	c.Stdout = filepath.Join(dir, "out")
 	c.Restart, c.RestartDelay = "always", "1ms"
-	code := run(c, discardEvents(), nil, func() error { return windows.ERROR_TIMEOUT })
+	code := run(c, discardEvents(), nil, func(windows.Handle) (func(), error) { return nil, windows.ERROR_TIMEOUT })
 	if code != failureBase|eventlog.Config || read(t, c.Stdout) != "round" {
 		t.Fatalf("retry guard ignored: %#x", code)
 	}

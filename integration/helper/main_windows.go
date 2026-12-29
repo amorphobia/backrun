@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"syscall"
 	"time"
@@ -84,6 +85,21 @@ func main() {
 	check(err)
 	input, err := io.ReadAll(os.Stdin)
 	check(err)
+	if len(os.Args) > 4 && os.Args[4] == "--probe-stop" {
+		// Publish readiness only once the process can catch Ctrl+C.
+		interrupt := make(chan os.Signal, 1)
+		signal.Notify(interrupt, os.Interrupt)
+		record("start", input)
+		select {
+		case <-interrupt:
+			record("interrupt", nil)
+			time.Sleep(hold)
+			record("done", nil)
+		case <-time.After(time.Minute):
+			os.Exit(92)
+		}
+		return
+	}
 	record("start", input)
 	// T22 inspects the live starter before it hands off to its successor.
 	// Bound the wait even if the test terminal disappears.

@@ -9,9 +9,17 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+var errBusy = errors.New("另一个 Backrun 实例正在处理此操作")
+
 // Cross-process guards exist only while commands are alive. The SID isolates
 // accounts. A digest keeps even long registered names within the kernel limit.
 func acquire(operation string, timeout uint32) (func(), error) {
+	return acquireUntil(operation, timeout, 0)
+}
+
+// A controller may hold the retry mutex while waiting for the supervisor
+// to exit. In that case the stop event must take precedence over the mutex.
+func acquireUntil(operation string, timeout uint32, stop windows.Handle) (func(), error) {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return nil, err
@@ -23,14 +31,27 @@ func acquire(operation string, timeout uint32) (func(), error) {
 	}
 	// A Windows mutex is owned by the waiting thread, not the goroutine.
 	runtime.LockOSThread()
-	status, err := windows.WaitForSingleObject(h, timeout)
+	var status uint32
+	if stop == 0 {
+		status, err = windows.WaitForSingleObject(h, timeout)
+	} else {
+		status, err = windows.WaitForMultipleObjects([]windows.Handle{stop, h}, false, timeout)
+		if err == nil {
+			switch status {
+			case windows.WAIT_OBJECT_0:
+				err = windows.ERROR_OPERATION_ABORTED
+			case windows.WAIT_OBJECT_0 + 1, windows.WAIT_ABANDONED + 1:
+				status--
+			}
+		}
+	}
 	if err != nil || (status != windows.WAIT_OBJECT_0 && status != windows.WAIT_ABANDONED) {
 		windows.CloseHandle(h)
 		runtime.UnlockOSThread()
 		if err != nil {
 			return nil, err
 		}
-		return nil, errors.New("另一个 Backrun 实例正在处理此操作")
+		return nil, errBusy
 	}
 	return func() {
 		windows.ReleaseMutex(h)

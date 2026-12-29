@@ -42,6 +42,8 @@ type taskInfo struct {
 	RestartMaxDelay   string       `json:"restartMaxDelay"`
 	RestartLimit      uint64       `json:"restartLimit"`
 	RestartResetAfter string       `json:"restartResetAfter"`
+	StopMethod        string       `json:"stopMethod"`
+	StopTimeout       string       `json:"stopTimeout"`
 	Supervisor        string       `json:"supervisor"`
 	TaskPath          string       `json:"taskPath"`
 }
@@ -89,6 +91,13 @@ func runtimeText(t scheduler.Task, d *instance.Details, sep string) string {
 		row("版本状态", "运行中的监管器版本不同")
 	}
 	row("配置状态", d.ConfigText())
+	if d.StopMethod != "" {
+		stop := singleLine(d.StopMethod)
+		if d.StopMethod != "force" && d.StopTimeout != "" {
+			stop += "，总超时 " + singleLine(d.StopTimeout)
+		}
+		row("实例停止策略", stop)
+	}
 	if d.ProcessPID != nil {
 		row("目标进程", fmt.Sprintf("PID %d", *d.ProcessPID))
 	}
@@ -137,20 +146,28 @@ func describeTask(t scheduler.Task) taskInfo {
 		Restart: values["restart"], RestartDelay: values["restart-delay"],
 		RestartMaxDelay: values["restart-max-delay"], RestartLimit: t.Config.Limit(),
 		RestartResetAfter: values["restart-reset-after"],
-		Supervisor:        t.Command, TaskPath: scheduler.TaskPath(t.Name),
+		StopMethod:        values["stop-method"], StopTimeout: values["stop-timeout"],
+		Supervisor: t.Command, TaskPath: scheduler.TaskPath(t.Name),
 	}
 }
 
-func (item taskInfo) restartText() string {
+func (item taskInfo) policyText() string {
 	limit := "不限"
 	if item.RestartLimit != 0 {
 		limit = fmt.Sprintf("%d 次", item.RestartLimit)
+	}
+	timeout := item.StopTimeout
+	if item.StopMethod == "force" {
+		timeout += "（直接终止时不使用）"
 	}
 	return fmt.Sprintf(`重启策略    %s
 重启延迟    %s
 最大延迟    %s
 重启上限    %s
-稳定时长    %s`, item.Restart, item.RestartDelay, cmp.Or(item.RestartMaxDelay, "未设置（固定延迟）"), limit, item.RestartResetAfter)
+稳定时长    %s
+停止方式    %s
+停止超时    %s`, item.Restart, item.RestartDelay, cmp.Or(item.RestartMaxDelay, "未设置（固定延迟）"), limit,
+		item.RestartResetAfter, item.StopMethod, timeout)
 }
 
 func info(out io.Writer, t scheduler.Task, asJSON bool) error {
@@ -186,7 +203,7 @@ func info(out io.Writer, t scheduler.Task, asJSON bool) error {
 计划任务    %s
 %s`, item.Name, cmp.Or(singleLine(item.Description), "（无）"), item.State, t.Config.AutostartText(),
 		item.Executable, argumentText(item.Arguments), item.WorkingDirectory, envInfoText(item.Environment),
-		item.Stdin, item.Stdout, item.Stderr, item.restartText(),
+		item.Stdin, item.Stdout, item.Stderr, item.policyText(),
 		last, result, item.Supervisor, item.TaskPath, runtimeText(t, item.Runtime, "    "))
 	return err
 }

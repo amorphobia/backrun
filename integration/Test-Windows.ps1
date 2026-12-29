@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -537,7 +537,8 @@ function Test-T14([string] $Name) {
     Assert-Result ($info.arguments -is [array] -and $info.arguments.Count -eq 0 -and $info.description -ceq '' -and
         $info.autostart -is [bool] -and !$info.autostart -and $info.workingDirectory -ceq (Split-Path $helper) -and
         $info.stdin -ceq 'NUL' -and $info.stdout -ceq 'NUL' -and $info.stderr -ceq 'NUL' -and
-        $info.restart -ceq 'never' -and $info.restartDelay -ceq '5s') 'Missing default info settings'
+        $info.restart -ceq 'never' -and $info.restartDelay -ceq '5s' -and
+        $info.stopMethod -ceq 'auto' -and $info.stopTimeout -ceq '10s') 'Missing default info settings'
     Assert-Result ($null -eq $info.lastRun -and $null -eq $info.lastResult) "Unexpected history for a new task: $($info.lastRun), $($info.lastResult)"
     foreach ($command in 'info', 'status') {
         $fresh = Invoke-CLI @($command, $Name)
@@ -853,16 +854,16 @@ function Test-T20([string] $Name) {
 
     # Generate newer events for the shorter, similarly named task. A filtered
     # limit must be applied only after matching the complete task name.
-    New-Demo $Name -Hold '45s'
+    New-Demo $Name -Extra @('--probe-stop')
     $null = Invoke-CLI @('start', $Name)
-    $null = Wait-Observation $Name 1 child
+    $null = Wait-Observation $Name
     $null = Invoke-CLI @('stop', $Name)
     $null = Invoke-CLI @('stop', $Name)
     Remove-Demo $Name
 
     $records = @(Invoke-CLI @('events', '--json') | ConvertFrom-Json |
         Where-Object { $_.name -cin @($Name, $normal) })
-    Assert-Result (($records.id -join ',') -ceq '301,302,301,303') 'Wrong lifecycle order, missing records or duplicate stop'
+    Assert-Result (($records.id -join ',') -ceq '301,302,301,304,303') 'Wrong lifecycle order, missing records or duplicate stop'
     foreach ($record in $records) {
         Assert-Result ($record.scope -ceq 'task' -and $record.level -ceq 'info' -and $record.time -and $record.message -and
             $record.message -notlike '*must-not-be-logged*') 'Missing lifecycle fields or sensitive values logged'
@@ -1447,6 +1448,99 @@ function Test-T28([string] $Name) {
     $null = Wait-Observation $login
     Wait-Ready $login
     Remove-Demo $login
+}
+
+function Test-T29([string] $Name) {
+    # The console handler deliberately takes longer than half the auto budget.
+    New-Demo $Name -Hold '1400ms' -Extra @('--probe-stop')
+    $null = Invoke-CLI @('set', $Name, 'restart', 'always')
+    $null = Invoke-CLI @('set', $Name, 'restart-delay', '100ms')
+    $null = Invoke-CLI @('set', $Name, 'stop-timeout', '2s')
+    $null = Invoke-CLI @('start', $Name)
+    $first = Wait-Observation $Name
+    $null = Invoke-CLI @('set', $Name, 'stop-method', 'force')
+    $null = Invoke-CLI @('set', $Name, 'stop-timeout', '300ms')
+    $live = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($live.stopMethod -ceq 'auto' -and $live.stopTimeout -ceq '2s' -and
+        ($live.changedKeys -join ',') -ceq 'stop-method,stop-timeout') 'Running stop settings changed before restart'
+    $null = Invoke-CLI @('restart', $Name)
+    $second = Wait-Observation $Name 2
+    $done = Wait-Observation $Name 1 done
+    Assert-Result ($done.PID -eq $first.PID -and $done.Millis -le $second.Millis -and
+        !(Test-Alive $first.PID) -and $second.Parent -ne $first.Parent) 'Graceful restart overlapped or skipped cleanup'
+    $null = Invoke-CLI @('stop', $Name)
+    Assert-Result (!(Test-Alive $second.PID) -and @(Get-Observations $Name interrupt).Count -eq 1) 'Configured force sent an interrupt'
+
+    $null = Invoke-CLI @('set', $Name, 'stop-method', 'ctrl-c')
+    $null = Invoke-CLI @('start', $Name)
+    $third = Wait-Observation $Name 3
+    $null = Invoke-CLI @('stop', $Name)
+    $events = @(Invoke-CLI @('events', $Name, '-j') | ConvertFrom-Json)
+    Assert-Result (!(Test-Alive $third.PID) -and @(Get-Observations $Name interrupt).Count -eq 2 -and
+        @(Get-Observations $Name done).Count -eq 1 -and 203 -in $events.id -and 304 -in $events.id -and
+        305 -in $events.id -and 202 -notin $events.id) 'Stop timeout failed or scheduled another attempt'
+    $null = Invoke-CLI @('set', $Name, 'stop-method', 'wm-close')
+    $null = Invoke-CLI @('start', $Name)
+    $null = Wait-Observation $Name 4
+    $null = Invoke-CLI @('stop', $Name)
+    Assert-Result (@(Get-Observations $Name interrupt).Count -eq 2) 'wm-close unexpectedly sent Ctrl+C'
+    Remove-Demo $Name
+
+    # Escalation is issued by a second CLI while the first one waits.
+    $slow = "$Name slow"
+    $pending.Add($slow)
+    $null = Invoke-CLI @('add', $slow, $helper, '-S', 'ctrl-c', '--stop-timeout', '30s', '--',
+        (Join-Path $scratch $slow), '0', '20s', '--probe-stop')
+    $xml = Join-Path $scratch 'T29.xml'
+    $null = Invoke-CLI @('export', $slow, $xml)
+    $null = Invoke-CLI @('import', $xml, '--replace')
+    $null = Invoke-CLI @('start', $slow)
+    $target = Wait-Observation $slow
+    $info = [Diagnostics.ProcessStartInfo]::new($runner)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.ArgumentList.Add('stop')
+    $info.ArgumentList.Add($slow)
+    $pendingStop = [Diagnostics.Process]::Start($info)
+    try {
+        $null = Wait-Observation $slow 1 interrupt
+        $live = Wait-RuntimePhase $slow 'stopping'
+        Assert-Result ($live.stopMethod -ceq 'ctrl-c' -and $live.stopTimeout -ceq '30s') 'Stop policy lost in XML'
+        $peer = "$Name peer"
+        New-Demo $peer
+        Remove-Demo $peer
+        Assert-Result (!$pendingStop.HasExited) 'Stopping one task blocked changes to another task'
+        $null = Invoke-CLI @('stop', '-f', $slow)
+        Assert-Result ($pendingStop.WaitForExit(5000) -and $pendingStop.ExitCode -eq 0 -and
+            !(Test-Alive $target.PID) -and @(Get-Observations $slow done).Count -eq 0) 'Force did not interrupt graceful stop'
+    } finally {
+        $pendingStop.Dispose()
+    }
+    $null = Invoke-CLI @('start', $slow)
+    $null = Wait-Observation $slow 2
+    $null = Invoke-CLI @('restart', $slow, '--force')
+    $null = Wait-Observation $slow 3
+    $null = Invoke-CLI @('stop', $slow, '-f')
+    Assert-Result (@(Get-Observations $slow interrupt).Count -eq 1) 'Temporary force attempted graceful shutdown'
+
+    # A later edit must not silently change what a pending restart launches.
+    $null = Invoke-CLI @('start', $slow)
+    $target = Wait-Observation $slow 4
+    $info.ArgumentList[0] = 'restart'
+    $info.RedirectStandardError = $true
+    $restart = [Diagnostics.Process]::Start($info)
+    try {
+        $null = Wait-Observation $slow 2 interrupt
+        $null = Invoke-CLI @('set', $slow, 'stop-timeout', '15s')
+        $null = Invoke-CLI @('stop', $slow, '--force')
+        Assert-Result ($restart.WaitForExit(5000) -and $restart.ExitCode -eq 1 -and
+            !(Test-Alive $target.PID) -and (Get-Task $slow).State -eq 3 -and
+            @(Get-Observations $slow).Count -eq 4) 'Restart launched a changed task definition'
+    } finally {
+        $restart.Dispose()
+    }
+    Remove-Demo $slow
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

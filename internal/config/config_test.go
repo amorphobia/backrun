@@ -109,6 +109,8 @@ func TestSetAndReset(t *testing.T) {
 		{"restart-max-delay", "", "1m"},
 		{"restart-limit", "0", "3"},
 		{"restart-reset-after", "1m", "45s"},
+		{"stop-method", "auto", "ctrl-c"},
+		{"stop-timeout", "10s", "1500ms"},
 	}
 	check := func(c Config, key, want string) {
 		t.Helper()
@@ -149,6 +151,7 @@ func TestSettingsExplicitDefaults(t *testing.T) {
 		"stdin": "NUL", "stdout": "nul", "stderr": "\\\\.\\NUL",
 		"restart": "never", "restart-delay": "5000ms",
 		"restart-limit": "0", "restart-reset-after": "60s",
+		"stop-method": "auto", "stop-timeout": "10000ms",
 	} {
 		var err error
 		c, err = c.With(key, &value)
@@ -164,6 +167,9 @@ func TestSettingsExplicitDefaults(t *testing.T) {
 	if got, err := c.Get("restart-delay"); err != nil || got != "5000ms" {
 		t.Fatalf("saved delay = %q, %v", got, err)
 	}
+	if got, err := c.Get("stop-timeout"); err != nil || got != "10000ms" {
+		t.Fatalf("saved stop timeout = %q, %v", got, err)
+	}
 }
 
 func TestInvalidValues(t *testing.T) {
@@ -174,6 +180,8 @@ func TestInvalidValues(t *testing.T) {
 		"restart-max-delay":   {"", "0", "-1s", "5", "99999999999999h"},
 		"restart-limit":       {"", "-1", "+1", "1.5", "1s", " 2", "1_000", "0x10", "18446744073709551616"},
 		"restart-reset-after": {"", "0s", "-1s", "10", "99999999999999h"},
+		"stop-method":         {"", "Ctrl+C", "wm-quit", " force", "ctrl-break"},
+		"stop-timeout":        {"", "0", "-1ms", "20", "99999999999999h"},
 		"working-directory":   {" ", "a?"}, "stdin": {""}, "stdout": {"x|y"}, "stderr": {"*.err"},
 		"description": {"a\x00b", "\xff"},
 	} {
@@ -201,6 +209,25 @@ func TestInvalidValues(t *testing.T) {
 		if err := bad.Validate(); err == nil {
 			t.Errorf("accepted invalid saved config %#v", bad)
 		}
+	}
+}
+
+func TestStopSettings(t *testing.T) {
+	var c Config
+	if c.StopMode() != "auto" || c.StopDelay() != 10*time.Second {
+		t.Fatalf("unexpected defaults: %s, %v", c.StopMode(), c.StopDelay())
+	}
+	c.StopTimeout = "25h30s"
+	for _, method := range []string{"force", "ctrl-c", "wm-close", "auto"} {
+		next, err := c.With("stop-method", &method)
+		if err != nil || next.StopMode() != method || next.StopDelay() != 25*time.Hour+30*time.Second {
+			t.Fatalf("setting %q lost the saved timeout: %+v, %v", method, next, err)
+		}
+		c = next
+	}
+	c.StopMethod, c.StopTimeout = "force", "0s"
+	if err := c.ValidateStop(); err == nil {
+		t.Fatal("force accepted an invalid saved timeout")
 	}
 }
 

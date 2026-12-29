@@ -20,6 +20,7 @@ type documentXML struct {
 	AutostartDelay string `xml:",omitempty"`
 	Process        processXML
 	Restart        *restartXML     `xml:",omitempty"`
+	Stop           *stopXML        `xml:",omitempty"`
 	Environment    *environmentXML `xml:",omitempty"`
 }
 
@@ -38,6 +39,11 @@ type restartXML struct {
 	MaxDelay   string `xml:",omitempty"`
 	Limit      string `xml:",omitempty"`
 	ResetAfter string `xml:",omitempty"`
+}
+
+type stopXML struct {
+	Method  string `xml:",omitempty"`
+	Timeout string `xml:",omitempty"`
 }
 
 type environmentXML struct {
@@ -78,6 +84,9 @@ func (c Config) document(root xml.Name) documentXML {
 	if restart != (restartXML{}) {
 		doc.Restart = &restart
 	}
+	if c.StopMethod != "" || c.StopTimeout != "" {
+		doc.Stop = &stopXML{Method: c.StopMethod, Timeout: c.StopTimeout}
+	}
 	if len(c.Environment) != 0 {
 		doc.Environment = &environmentXML{}
 		for _, v := range c.Environment {
@@ -96,11 +105,12 @@ func (c Config) document(root xml.Name) documentXML {
 // Both formats share the same process settings. Only an export can
 // contain the metadata stored elsewhere in a registered task.
 var children = map[string][]string{
-	"Backrun":     {"Process", "Restart", "Environment"},
-	"BackrunTask": {"Name", "Description", "Autostart", "AutostartDelay", "Process", "Restart", "Environment"},
+	"Backrun":     {"Process", "Restart", "Stop", "Environment"},
+	"BackrunTask": {"Name", "Description", "Autostart", "AutostartDelay", "Process", "Restart", "Stop", "Environment"},
 	"Process":     {"Executable", "Arguments", "WorkingDirectory", "Stdin", "Stdout", "Stderr"},
 	"Arguments":   {"Arg"},
 	"Restart":     {"Policy", "Delay", "MaxDelay", "Limit", "ResetAfter"},
+	"Stop":        {"Method", "Timeout"},
 	"Environment": {"Variable", "Unset"},
 }
 
@@ -173,6 +183,7 @@ func (c *parsedXML) decode(r io.Reader, root xml.Name) error {
 		"Stdin": &c.Stdin, "Stdout": &c.Stdout, "Stderr": &c.Stderr,
 		"Policy": &c.Restart, "Delay": &c.RestartDelay,
 		"MaxDelay": &c.RestartMaxDelay, "Limit": &c.RestartLimit, "ResetAfter": &c.RestartResetAfter,
+		"Method": &c.StopMethod, "Timeout": &c.StopTimeout,
 	}
 	d := xml.NewDecoder(r)
 	stack := []string{""}
