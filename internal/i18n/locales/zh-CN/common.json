@@ -118,6 +118,7 @@
   "AppOriginalChanged": "原任务已被其他进程修改，请刷新后重试",
   "AppBusy": "另一个 Backrun 实例正在处理此操作",
   "AppRebindOne": "重新绑定必须指定单个任务名",
+  "AppRepairChanged": "监管程序路径状态已变化，未修改任务。请刷新后重试",
   "AppRepairPreview": "预览（未写入）  注册路径 %s  当前 EXE %s  操作 %s",
   "AppRepairDone": "已%s %s → %s",
   "AppAlreadyBound": "已绑定当前路径，无需更改",

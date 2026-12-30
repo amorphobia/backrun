@@ -832,7 +832,7 @@ function Test-T19([string] $Name) {
     $peer = "$Name peer"
     New-Demo $peer
     $other = (Get-Task $peer).Xml
-    New-Demo $Name -Hold '45s' -Extra @('a b', '中文')
+    New-Demo $Name -Extra @('--probe-runtime', 'a b', '中文')
     $null = Invoke-CLI @('set', $Name, 'description', '保留说明')
     $null = Invoke-CLI @('set', $Name, 'env', 'BACKRUN_T19=keep')
     $settings = Invoke-CLI @('export', $Name, '-')
@@ -842,18 +842,33 @@ function Test-T19([string] $Name) {
     Assert-Result ($preview.Contains($runner) -and $preview.Contains($repairCopy) -and
         (Get-Task $Name).Xml -ceq $before) 'Repair changed a valid supervisor or rebind preview failed'
 
+    # The EXEs have identical fingerprints. Check the actual process paths
+    # as well as the registration, before and after the next start.
     $null = Invoke-CLI @('start', $Name)
-    $child = Wait-Observation $Name 1 child
+    $first = Wait-Observation $Name
+    $live = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($live.supervisorPid -eq $first.Parent -and $live.processPid -eq $first.PID -and
+        (Get-Process -Id $first.Parent).Path -eq $runner) 'Unexpected initial supervisor or target'
     $before = (Get-Task $Name).Xml
-    $null = Invoke-CLI @('repair', $Name, '-b') -Program $repairCopy -Fail
-    $null = Invoke-CLI @('repair', '-d', $Name, '--rebind') -Program $repairCopy -Fail
-    Assert-Result ((Get-Task $Name).Xml -ceq $before -and (Test-Alive $child.PID)) 'Rebind changed or stopped a running task'
-    $null = Invoke-CLI @('stop', $Name)
+    $null = Invoke-CLI @('repair', $Name) -Program $repairCopy
+    $preview = Invoke-CLI @('repair', $Name, '--rebind', '--dry-run') -Program $repairCopy
+    Assert-Result ($preview.Contains($runner) -and $preview.Contains($repairCopy) -and
+        (Get-Task $Name).Xml -ceq $before) 'Ordinary repair or rebind preview changed a running task'
     $null = Invoke-CLI @('repair', '--rebind', $Name.ToLowerInvariant()) -Program $repairCopy
     Assert-Result ((Confirm-TestTask $Name).Definition.Actions.Item(1).Path -eq $repairCopy -and
         (Invoke-CLI @('export', $Name, '-')) -ceq $settings -and (Get-Task $peer).Xml -ceq $other) 'Rebind changed settings or another task'
+    $current = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($current.supervisorPid -eq $first.Parent -and $current.processPid -eq $first.PID -and
+        $current.startedAt -eq $live.startedAt -and (Get-Process -Id $first.Parent).Path -eq $runner -and
+        (Test-Alive $first.PID)) 'Rebind interrupted the running supervisor or target'
+    $null = Invoke-CLI @('stop', $Name) -Program $repairCopy
+    Wait-Result { !(Test-Alive $first.Parent) -and !(Test-Alive $first.PID) } 'original instance to stop after rebind'
+
     $null = Invoke-CLI @('start', $Name)
-    $null = Wait-Observation $Name 2 child
+    $second = Wait-Observation $Name 2
+    $next = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($next.supervisorPid -eq $second.Parent -and $next.processPid -eq $second.PID -and
+        (Get-Process -Id $second.Parent).Path -eq $repairCopy) 'New supervisor was not used on the next start'
     $null = Invoke-CLI @('stop', $Name)
 
     # Break both paths deliberately. A named repair may only change its target.

@@ -118,6 +118,7 @@
   "AppOriginalChanged": "Another process changed the original task. Refresh and try again",
   "AppBusy": "Another Backrun instance is handling this operation",
   "AppRebindOne": "Specify a single task to rebind",
+  "AppRepairChanged": "The supervisor path status changed. No changes were made. Refresh and try again",
   "AppRepairPreview": "Preview (no changes)  Registered path: %s  Current EXE: %s  Action: %s",
   "AppRepairDone": "%s complete: %s → %s",
   "AppAlreadyBound": "Already bound to the current path",

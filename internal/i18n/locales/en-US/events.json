@@ -53,6 +53,8 @@
   "EventGUIReadTasks": "read the task list",
   "EventGUIWarnings": "show task warnings",
   "EventGUICheck": "check run conditions",
+  "EventGUIRepair": "repair the supervisor path",
+  "EventGUIRebind": "rebind the supervisor",
   "EventGUIConfirm": "show confirmation",
   "EventGUIChooseImport": "choose an import file",
   "EventGUIReadImport": "read the import file",

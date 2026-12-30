@@ -2,6 +2,13 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-30 0.22 监管程序路径修复与重新绑定
+
+- 在 0.21 工作区上执行 `go generate .`，独立构建 `dist\0.22\backrun.exe`，大小 13,369,344 字节，SHA-256 为 `f49a8033e73aeb1ec17b176823b37af5d5d5a355b2d0ea7f02759b2591759831`。中英文帮助和 Windows 产品版本已核对。保留 `dist\backrun.exe` 和 `dist\0.21\backrun.exe`，未修改已有任务。
+- 全量 Go 测试、竞态检测、`go vet ./...` 和 `go vet ./assets/generate.go` 通过。单元测试覆盖运行中、排队、停用和状态未知时的路径更新，以及预览只读、已有副本保护、原路径恢复后拒绝过期操作。
+- Windows 11 普通账户下，[T18、T19、T21–T23、T31](integration/Test-Windows.ps1) 通过。T19 以第二份 EXE 对正在运行的临时任务预览和执行重新绑定。普通修复和预览不写入，重绑后配置、其他任务、当前监管器 PID、目标 PID 和启动时间不变。用新副本停止旧实例，随后从旧副本请求启动，按真实进程路径确认使用新监管器。
+- MyGo 离线测试覆盖中英文、经典与现代主题、运行中单击操作、待生效提示、批量修复范围和部分失败。检查了默认尺寸和 125% 文本缩放下的界面。未在 Windows Server 实测。
+
 ## 2026-12-29 0.21 重定向日志
 
 - 在 `fa5fcd9` 基础上执行 `go generate .`，单独构建 `dist\0.21\backrun.exe`。版本及 Windows 产品版本均为 0.21.0，大小 13,341,184 字节，SHA-256 为 `848f49105e1c98b16e48c5d2a1900f7515c3754881fd8ad397dde7d007aa8875`。未替换 `dist\backrun.exe`，未启停既有任务。

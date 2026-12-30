@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/amorphobia/backrun/internal/core"
@@ -13,6 +14,10 @@ import (
 type checkDialog struct {
 	window              *mygo.Window
 	tasks               []scheduler.Task
+	broken              []scheduler.Task
+	target, result      string
+	writing, changed    bool
+	repairErr           error
 	report              core.AllReport
 	loading, issuesOnly bool
 	err                 error
@@ -32,6 +37,8 @@ func (m *manager) openChecks() {
 			switch d.content(c) {
 			case "refresh":
 				d.window.Update(d.start)
+			case "repair":
+				d.window.Update(d.repair)
 			case "close":
 				d.window.Update(d.window.Close)
 			case "open":
@@ -43,6 +50,7 @@ func (m *manager) openChecks() {
 						if d.window.IsDestroyed() {
 							return
 						}
+						d.changed = false // refreshThen reloads the task list below.
 						d.window.Destroy()
 						m.refreshThen(checked.Name, func() { m.showCheck(checked, row) })
 					})
@@ -50,8 +58,18 @@ func (m *manager) openChecks() {
 			}
 		}),
 	})
+	d.window.OnClose(func(e *mygo.CloseEvent) {
+		if d.writing {
+			e.PreventDefault()
+		}
+	})
 	d.window.OnClosed(func() {
 		m.editing = false
+		if d.changed {
+			m.checks = nil
+			m.events.current = nil
+			m.refresh("")
+		}
 		m.window.Invalidate()
 	})
 	d.start()
@@ -73,22 +91,46 @@ func (m *manager) showCheck(checked scheduler.Task, row core.TaskCheck) {
 	if t.Active() {
 		row = row.WithRuntime(m.instances[t.Name])
 	}
-	m.checks, m.checkRuntime, m.message = row.Checks, true, ""
+	m.checks, m.message = row.Checks, ""
 }
 
 func (d *checkDialog) start() {
+	d.load(nil)
+}
+
+func (d *checkDialog) repair() {
+	if len(d.broken) > 0 && d.err == nil {
+		d.load(d.broken)
+	}
+}
+
+func (d *checkDialog) load(repairs []scheduler.Task) {
 	if d.loading || d.window.IsDestroyed() {
 		return
 	}
-	d.loading = true
+	d.loading, d.writing = true, len(repairs) != 0
+	d.result, d.repairErr = "", nil
 	go func() {
+		var result string
+		var repairErr error
+		if len(repairs) != 0 {
+			result, repairErr = repairBroken(repairs)
+			if repairErr != nil {
+				reportGUIError("repair", repairErr)
+			}
+		}
 		tasks, warnings, err := loadTasks()
 		report := core.CheckAll(tasks, len(warnings))
+		paths := inspectSupervisors(tasks)
+		broken := paths.broken(tasks, report)
 		d.window.Update(func() {
 			if d.window.IsDestroyed() {
 				return
 			}
+			d.changed = d.changed || d.writing
+			d.writing, d.result, d.repairErr = false, result, repairErr
 			d.loading, d.tasks, d.err, d.report = false, tasks, err, report
+			d.target, d.broken = paths.exe, broken
 			d.filter()
 		})
 	}()
@@ -125,6 +167,8 @@ func (d *checkDialog) content(c *ui.Context) string {
 		ui.Row(c).FillWidth().Gap(10).Shrink(0).Children(func() {
 			summary := d.report.Summary()
 			switch {
+			case d.writing:
+				summary = msg.GUIRepairing
 			case d.loading:
 				summary = msg.GUICheckingAll
 			case d.err != nil:
@@ -153,16 +197,29 @@ func (d *checkDialog) content(c *ui.Context) string {
 				}
 			}
 		})
+		if d.repairErr != nil {
+			detail := d.repairErr.Error()
+			ui.Text(c, detail).FillWidth().MaxLines(2).Tooltip(detail).TextColor(t.Danger).Selectable()
+		} else if d.result != "" {
+			ui.Text(c, d.result).FillWidth().TextColor(t.Success)
+		}
+		canRepair := !d.loading && d.err == nil && len(d.broken) > 0
+		if canRepair {
+			ui.Text(c, msg.GUIRepairTarget+" · "+d.target).FillWidth().SingleLine().Tooltip(d.target).TextColor(t.TextMuted).Selectable()
+		}
 		ui.Row(c).FillWidth().Shrink(0).Gap(8).Children(func() {
 			if ui.Button(c, msg.GUIRecheck).Height(30).Disabled(d.loading).Tooltip("F5").Clicked() || (!d.loading && c.Shortcut(0, ui.KeyF5)) {
 				action = "refresh"
 			}
 			valid := !d.loading && d.err == nil && d.selected >= 0 && d.selected < len(d.rows)
+			if canRepair && ui.Button(c, fmt.Sprintf(msg.GUIRepairAll, len(d.broken))).Height(30).PaddingX(7).Tooltip(msg.GUIRepairAllHint).Clicked() {
+				action = "repair"
+			}
 			ui.Spacer(c)
-			if ui.PrimaryButton(c, msg.GUIViewTask).Height(30).Width(88).Disabled(!valid).Tooltip(msg.GUIViewTaskHint).Clicked() {
+			if ui.PrimaryButton(c, msg.GUIViewTask).Height(30).MinWidth(88).PaddingX(7).Disabled(!valid).Tooltip(msg.GUIViewTaskHint).Clicked() {
 				action = "open"
 			}
-			if ui.Button(c, msg.GUIClose).Height(30).Width(78).Clicked() || c.Shortcut(0, ui.KeyEscape) {
+			if ui.Button(c, msg.GUIClose).Height(30).Width(78).Disabled(d.writing).Clicked() || !d.writing && c.Shortcut(0, ui.KeyEscape) {
 				action = "close"
 			}
 		})

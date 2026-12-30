@@ -53,6 +53,8 @@
   "EventGUIReadTasks": "读取任务列表",
   "EventGUIWarnings": "显示任务警告",
   "EventGUICheck": "检查运行条件",
+  "EventGUIRepair": "修复监管程序路径",
+  "EventGUIRebind": "重新绑定监管程序",
   "EventGUIConfirm": "显示确认框",
   "EventGUIChooseImport": "选择导入文件",
   "EventGUIReadImport": "读取导入文件",

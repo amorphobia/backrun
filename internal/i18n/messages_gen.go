@@ -159,6 +159,7 @@ type Messages struct {
 	AppRenameUncertain            string
 	AppRenameUndone               string
 	AppRepair                     string
+	AppRepairChanged              string
 	AppRepairDone                 string
 	AppRepairPreview              string
 	AppRestartCapInvalid          string
@@ -475,7 +476,9 @@ type Messages struct {
 	EventGUIOpenOutput            string
 	EventGUIReadImport            string
 	EventGUIReadTasks             string
+	EventGUIRebind                string
 	EventGUIRemove                string
+	EventGUIRepair                string
 	EventGUIRestart               string
 	EventGUISave                  string
 	EventGUIStart                 string
@@ -726,6 +729,7 @@ type Messages struct {
 	GUIReadFailedHint             string
 	GUIReadingXML                 string
 	GUIReady                      string
+	GUIRebindDone                 string
 	GUIRecentEvents               string
 	GUIRecheck                    string
 	GUIRefresh                    string
@@ -736,6 +740,17 @@ type Messages struct {
 	GUIRenameMenu                 string
 	GUIRenameTitle                string
 	GUIRenamed                    string
+	GUIRepairAll                  string
+	GUIRepairAllDone              string
+	GUIRepairAllFailed            string
+	GUIRepairAllHint              string
+	GUIRepairDone                 string
+	GUIRepairHint                 string
+	GUIRepairMissing              string
+	GUIRepairNext                 string
+	GUIRepairOther                string
+	GUIRepairTarget               string
+	GUIRepairing                  string
 	GUIReplaceAll                 string
 	GUIReplaceHint                string
 	GUIResetAfter                 string

@@ -436,6 +436,11 @@ func instanceOverview(c *ui.Context, d *instance.Details) {
 func (m *manager) overview(c *ui.Context, task scheduler.Task) {
 	msg := i18n.Text()
 	cfg := task.Config
+	showPathFirst := m.paths.actions[task.Command] != "" || m.supervisorPending(task)
+	if showPathFirst {
+		m.supervisorProperty(c, task)
+		ui.Divider(c)
+	}
 	if task.Active() {
 		details := m.instances[task.Name]
 		if details != nil && m.stopping.matches(task.Name) {
@@ -460,7 +465,9 @@ func (m *manager) overview(c *ui.Context, task scheduler.Task) {
 	ui.Divider(c)
 	property(c, msg.GUILastRun, cmp.Or(task.LastRun, msg.GUIUnknown))
 	property(c, msg.GUILastResult, resultcode.Text(task.LastResult, msg.GUIUnknown))
-	property(c, msg.GUISupervisor, task.Command)
+	if !showPathFirst {
+		property(c, msg.GUISupervisor, task.Command)
+	}
 }
 
 func previewHeader(c *ui.Context, label, summary, show, hide string, visible *bool) {
@@ -535,12 +542,23 @@ func (m *manager) checkPage(c *ui.Context, t scheduler.Task) {
 		ui.Row(c).FillWidth().Gap(9).AlignItems(ui.Start).Padding(7, 0).Children(func() {
 			ui.Text(c, r.Label()).Width(labelWidth(c, 72)).TextColor(theme.TextMuted)
 			ui.Text(c, r.LevelText()).TextColor(checkColor(c, r.Level)).Width(max(40, levelWidth+2))
-			ui.Column(c).Grow(1).Basis(0).Children(func() {
+			action := m.paths.actions[t.Command]
+			offer := r.Key == "supervisor" && r.Path == t.Command &&
+				(action == "repair" && r.Level == "error" || action == "rebind" && r.Level == "warning")
+			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
 				ui.Text(c, r.Message).Selectable()
 				if r.Path != "" && r.Path != "NUL" {
 					ui.Text(c, r.Path).TextColor(theme.TextMuted).FontSize(12).Selectable()
 				}
+				if offer {
+					ui.Text(c, msg.GUIRepairTarget+" · "+m.paths.exe).FontSize(12).Selectable()
+				} else if r.Key == "version" && m.supervisorPending(t) {
+					ui.Text(c, msg.GUIRepairNext).TextColor(theme.TextMuted).FontSize(12)
+				}
 			})
+			if offer {
+				m.pathButton(c, t, action)
+			}
 		})
 	}
 }

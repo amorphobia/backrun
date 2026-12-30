@@ -70,6 +70,8 @@ func TestLocalizeEventsOnRead(t *testing.T) {
 		{CLIFailed, Program("CLI import", 1, err), "failed (Win32 32)", "执行失败，Win32 32"},
 		{GUIFailed, Program("GUI", 1, err), "failed (Win32 32)", "执行失败，Win32 32"},
 		{GUIFailed, GUIFailure("force-stop", err), "force-stop the task (Win32 32)", "GUI 强制停止任务失败，Win32 32"},
+		{GUIFailed, GUIFailure("repair", err), "repair the supervisor path (Win32 32)", "GUI 修复监管程序路径失败，Win32 32"},
+		{GUIFailed, GUIFailure("rebind", err), "rebind the supervisor (Win32 32)", "GUI 重新绑定监管程序失败，Win32 32"},
 	} {
 		i18n.Set("zh-CN")
 		scope, wantName := "system", ""

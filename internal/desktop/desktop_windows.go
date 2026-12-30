@@ -44,6 +44,7 @@ func Show() error {
 type manager struct {
 	window                   *mygo.Window
 	tasks                    []scheduler.Task
+	paths                    supervisorPaths
 	instances                map[string]*instance.Details
 	list                     ui.ListState
 	selected, page           int
@@ -51,7 +52,6 @@ type manager struct {
 	showArgs, showEnv        bool
 	showHistory              bool
 	checks                   []core.CheckResult
-	checkRuntime             bool
 	events                   eventPanel
 	outputs                  outputActions
 	warnings                 []error
@@ -130,7 +130,7 @@ func (m *manager) setTasks(tasks []scheduler.Task, prefer string) {
 	}
 	if !current.SameDefinition(old) || prefer != "" {
 		m.checks, m.showArgs, m.showEnv = nil, false, false
-	} else if m.checkRuntime && m.checks != nil && current.Active() {
+	} else if m.checks != nil && current.Active() {
 		row := core.TaskCheck{Checks: m.checks}
 		m.checks = row.WithRuntime(m.instances[current.Name]).Checks
 	}
@@ -162,6 +162,7 @@ func (m *manager) refreshThen(prefer string, onSuccess func()) {
 	m.refreshing = true
 	go func() {
 		tasks, warnings, err := loadTasks()
+		paths := inspectSupervisors(tasks)
 		// Publish the live details with the same list snapshot. A selection
 		// change then needs no I/O and cannot show the previous task's PID.
 		instances := make(map[string]*instance.Details)
@@ -185,6 +186,7 @@ func (m *manager) refreshThen(prefer string, onSuccess func()) {
 			m.instances = instances
 			if err == nil {
 				m.warnings = warnings
+				m.paths = paths
 				m.setTasks(tasks, prefer)
 				if onSuccess != nil {
 					onSuccess()
@@ -232,6 +234,7 @@ func (m *manager) perform(action string, t scheduler.Task) {
 		m.busy = msg.GUIChecking
 		go func() {
 			report, err := core.Check(t, false)
+			paths := inspectSupervisors([]scheduler.Task{t})
 			m.window.Update(func() {
 				m.busy = ""
 				if m.window.IsDestroyed() {
@@ -242,7 +245,17 @@ func (m *manager) perform(action string, t scheduler.Task) {
 					return
 				}
 				if current := m.current(); current.SameDefinition(t) && current.State == t.State {
-					m.checks, m.checkRuntime = report, false
+					if m.paths.actions == nil {
+						m.paths = paths
+					} else if op, ok := paths.actions[t.Command]; ok {
+						m.paths.actions[t.Command] = op
+					} else {
+						delete(m.paths.actions, t.Command)
+					}
+					if t.Active() {
+						report = (core.TaskCheck{Checks: report}).WithRuntime(m.instances[t.Name]).Checks
+					}
+					m.checks = report
 				}
 			})
 		}()
@@ -250,7 +263,7 @@ func (m *manager) perform(action string, t scheduler.Task) {
 		if confirm(m.window, fmt.Sprintf(msg.GUIConfirmDelete, t.Name), msg.GUIDeleteHint, msg.GUIDelete) {
 			m.change(action, t)
 		}
-	case "start", "stop", "restart", "force-stop":
+	case "start", "stop", "restart", "force-stop", "repair", "rebind":
 		m.change(action, t)
 	}
 }
@@ -270,6 +283,8 @@ func (m *manager) change(action string, t scheduler.Task) {
 			switch action {
 			case "remove":
 				err = s.RemoveUnchanged(t)
+			case "repair", "rebind":
+				err = s.RepairTask(t, action)
 			case "force-stop":
 				_, err = s.ControlForceUnchanged(t, "stop")
 			default:
@@ -291,11 +306,22 @@ func (m *manager) change(action string, t scheduler.Task) {
 				m.message = t.Name + " · " + map[string]string{
 					"remove": msg.GUIDeleted, "start": msg.GUIStartRequested, "stop": msg.GUIStopped,
 					"force-stop": msg.GUIForced, "restart": msg.GUIRestartRequested,
+					"repair": msg.GUIRepairDone, "rebind": msg.GUIRebindDone,
 				}[action]
-				delete(m.instances, t.Name)
+				if action != "repair" && action != "rebind" {
+					delete(m.instances, t.Name)
+				}
 			}
 			m.checks = nil
 			m.events.current = nil
+			if action == "repair" || action == "rebind" {
+				m.refreshThen("", func() {
+					if current := m.current(); m.page == detailCheck && current.Name == t.Name {
+						m.dispatch("check", current)
+					}
+				})
+				return
+			}
 			m.refresh("")
 		})
 	}()

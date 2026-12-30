@@ -14,6 +14,10 @@ func operationText(operation string, t *i18n.Messages) string {
 		return t.EventGUIWarnings
 	case "check":
 		return t.EventGUICheck
+	case "repair":
+		return t.EventGUIRepair
+	case "rebind":
+		return t.EventGUIRebind
 	case "confirm":
 		return t.EventGUIConfirm
 	case "choose-import":

@@ -248,37 +248,75 @@ func TestRepairRebind(t *testing.T) {
 		}
 		return nil
 	}
-	for _, state := range []string{"Ready", "Disabled"} {
+	states := []string{"Ready", "Disabled", "Running", "Queued", "Unknown", ""}
+	for i, state := range states {
 		task.State = state
 		msg, err := repair(task, exe, self, true, nil)
 		if err != nil || !strings.Contains(msg, old) || !strings.Contains(msg, exe) ||
-			!strings.Contains(msg, "重新绑定") || strings.Contains(msg, "private") {
+			!strings.Contains(msg, "重新绑定") || strings.Contains(msg, "private") || writes != i {
 			t.Fatalf("rebind preview: %q, %v", msg, err)
 		}
-		if msg, err := repair(task, exe, self, true, update); err != nil || strings.Contains(msg, "private") {
-			t.Fatalf("rebind: %q, %v", msg, err)
+		if msg, err := repair(task, exe, self, true, update); err != nil || strings.Contains(msg, "private") || writes != i+1 {
+			t.Fatalf("rebind %q: %q, %v", state, msg, err)
 		}
 	}
 	task.Command = exe
-	if _, err := repair(task, exe, self, true, update); err != nil || writes != 2 {
-		t.Fatal("rebind failed to update stopped tasks exactly once")
-	}
-	for _, state := range []string{"Running", "Queued", "Unknown", ""} {
-		task.State = state
-		for _, path := range []string{exe, old} {
-			task.Command = path
-			if _, err := repair(task, exe, self, true, nil); err == nil {
-				t.Errorf("preview allowed %q", state)
-			}
-			if _, err := repair(task, exe, self, true, update); err == nil || writes != 2 {
-				t.Errorf("rebind allowed %q", state)
-			}
-		}
+	if _, err := repair(task, exe, self, true, update); err != nil || writes != len(states) {
+		t.Fatal("rebind changed an already bound task")
 	}
 	for _, dryRun := range []bool{true, false} {
 		if _, _, err := new(Service).Repair("", dryRun, true); err == nil {
 			t.Fatal("accepted global rebind")
 		}
+	}
+}
+
+func TestSupervisorAction(t *testing.T) {
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(dir, "other.exe")
+	if err := os.WriteFile(other, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path, want string
+		invalid    bool
+	}{
+		{exe, "", false},
+		{other, "rebind", false},
+		{filepath.Join(dir, "missing.exe"), "repair", false},
+		{dir, "repair", false},
+		{"relative.exe", "", true},
+		{filepath.Join(dir, "invalid\x00name"), "", true},
+		{`\\.\pipe\backrun`, "", true},
+	} {
+		task := scheduler.Task{Command: tc.path, State: "Running"}
+		got, err := SupervisorAction(task)
+		if got != tc.want || (err != nil) != tc.invalid {
+			t.Errorf("%q: got %q, %v", tc.path, got, err)
+		}
+	}
+}
+
+func TestRepairTaskRejectsStaleAction(t *testing.T) {
+	dir := t.TempDir()
+	old := filepath.Join(dir, "old.exe")
+	task := scheduler.Task{Name: "Demo", Command: old, State: "Running"}
+	// No scheduler connection. Stale actions must fail before any write.
+	s := new(Service)
+	for _, action := range []string{"rebind", "", "other"} {
+		if err := s.RepairTask(task, action); err == nil {
+			t.Fatalf("accepted %q on a missing file", action)
+		}
+	}
+	if err := os.WriteFile(old, []byte("recovered"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RepairTask(task, "repair"); err == nil {
+		t.Fatal("a recovered path must not be rebound")
 	}
 }
 
