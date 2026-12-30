@@ -51,6 +51,27 @@ func TestSupervisorChild(t *testing.T) {
 		io.Copy(os.Stdout, os.Stdin)
 		io.WriteString(os.Stdout, "out")
 		io.WriteString(os.Stderr, "err")
+	case "stream-types":
+		for _, file := range []*os.File{os.Stdout, os.Stderr} {
+			kind, err := windows.GetFileType(windows.Handle(file.Fd()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case windows.FILE_TYPE_DISK:
+				io.WriteString(file, "disk")
+			case windows.FILE_TYPE_PIPE:
+				io.WriteString(file, "pipe")
+			default:
+				t.Fatalf("unexpected output handle type %d", kind)
+			}
+		}
+	case "handoff-streams":
+		child := command(helper(t, ".", "streams"))
+		child.Stdin, child.Stdout, child.Stderr = os.Stdin, os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
 	case "argv":
 		json.NewEncoder(os.Stdout).Encode(args)
 	case "environment":

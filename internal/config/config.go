@@ -25,6 +25,11 @@ type Config struct {
 	WorkingDirectory      string
 	Environment           []EnvVar
 	Stdin, Stdout, Stderr string
+	LogTimestamp          string
+	LogRotate             string
+	LogRotateSize         string
+	LogRotateInterval     string
+	LogRotateKeep         string
 	Restart, RestartDelay string
 	RestartMaxDelay       string
 	RestartLimit          string
@@ -76,7 +81,8 @@ func IsSpecialPath(path string) bool {
 		strings.HasSuffix(volume, `\PIPE`) || strings.HasSuffix(volume, `\MAILSLOT`) {
 		return true
 	}
-	// IsLocal also recognizes reserved DOS device names such as CON and COM1.
+	// IsLocal rejects NTFS alternate stream names (colons after the volume)
+	// and reserved DOS device names such as CON and COM1.
 	return rest != "" && !filepath.IsLocal(rest)
 }
 
@@ -225,6 +231,9 @@ func (c Config) Validate() error {
 	if c.AutostartDelay < 0 || c.AutostartDelay%time.Second != 0 {
 		return invalidAutostartDelay()
 	}
+	if err := c.ValidateLog(); err != nil {
+		return err
+	}
 	if err := c.ValidateRestart(); err != nil {
 		return err
 	}
@@ -271,9 +280,13 @@ type Setting struct {
 	IsDefault  bool
 }
 
+func IsNullStream(path string) bool {
+	return path == "" || strings.EqualFold(path, "NUL") || strings.EqualFold(filepath.FromSlash(path), `\\.\NUL`)
+}
+
 func streamSetting(key, path string) Setting {
 	value := cmp.Or(path, "NUL")
-	return Setting{key, value, strings.EqualFold(value, "NUL") || strings.EqualFold(value, "\\\\.\\NUL")}
+	return Setting{key, value, IsNullStream(value)}
 }
 
 // Settings lists optional scalar keys only, in help order. Compare effective
@@ -289,6 +302,11 @@ func (c Config) Settings() []Setting {
 		streamSetting("stdin", c.Stdin),
 		streamSetting("stdout", c.Stdout),
 		streamSetting("stderr", c.Stderr),
+		{"log-timestamp", c.TimestampMode(), c.TimestampMode() == defaults.TimestampMode()},
+		{"log-rotate", c.RotationMode(), c.RotationMode() == defaults.RotationMode()},
+		{"log-rotate-size", cmp.Or(c.LogRotateSize, defaultLogSize), c.RotationBytes() == defaults.RotationBytes()},
+		{"log-rotate-interval", c.RotationInterval(), c.RotationInterval() == defaults.RotationInterval()},
+		{"log-rotate-keep", cmp.Or(c.LogRotateKeep, "0"), c.RotationKeep() == 0},
 		{"restart", c.Policy(), c.Policy() == defaults.Policy()},
 		{"restart-delay", cmp.Or(c.RestartDelay, defaults.Delay().String()), c.Delay() == defaults.Delay()},
 		{"restart-max-delay", c.RestartMaxDelay, c.RestartMaxDelay == ""},
@@ -355,6 +373,19 @@ func (c Config) With(key string, value *string) (Config, error) {
 			"stdin": &c.Stdin, "stdout": &c.Stdout, "stderr": &c.Stderr,
 		}
 		*target[key] = s
+	case "log-timestamp", "log-rotate", "log-rotate-size", "log-rotate-interval", "log-rotate-keep":
+		if value != nil && s == "" {
+			return c, fmt.Errorf(i18n.Text().AppSettingEmpty, key)
+		}
+		target := map[string]*string{
+			"log-timestamp": &c.LogTimestamp, "log-rotate": &c.LogRotate, "log-rotate-size": &c.LogRotateSize,
+			"log-rotate-interval": &c.LogRotateInterval, "log-rotate-keep": &c.LogRotateKeep,
+		}
+		if key == "log-rotate-interval" {
+			s = normalizeInterval(s)
+		}
+		*target[key] = s
+		return c, c.validateLogFields()
 	case "restart", "restart-delay", "restart-max-delay", "restart-limit", "restart-reset-after", "stop-method", "stop-timeout":
 		if value != nil && s == "" {
 			return c, fmt.Errorf(i18n.Text().AppSettingEmpty, key)

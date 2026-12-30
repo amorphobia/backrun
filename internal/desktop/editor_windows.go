@@ -31,6 +31,15 @@ type editorRule struct {
 // regardless of the display language.
 type option struct{ value, label string }
 
+func optionLabel(value string, options []option) string {
+	for _, opt := range options {
+		if opt.value == value {
+			return opt.label
+		}
+	}
+	return value
+}
+
 func selectOption(c *ui.Context, selected *string, options ...option) ui.Element {
 	labels := make([]string, len(options))
 	var label string
@@ -69,13 +78,7 @@ func envOptions() []option {
 }
 
 func envLabel(v config.EnvVar) string {
-	action := envAction(v)
-	for _, opt := range envOptions() {
-		if opt.value == action {
-			return opt.label
-		}
-	}
-	return action
+	return optionLabel(envAction(v), envOptions())
 }
 
 func (r *editorRule) setting() config.EnvVar {
@@ -91,6 +94,7 @@ type taskEditor struct {
 	original, draft    config.Config
 	logonDelay         logonDelayInput
 	stop               stopInput
+	logs               logInput
 	args               *argumentEditor
 	rules              []*editorRule
 	backoff, limited   restartToggle
@@ -103,6 +107,7 @@ func newTaskEditor(name string, cfg config.Config) *taskEditor {
 		original: cfg, draft: cfg, args: newArgumentEditor(slices.Clone(cfg.Arguments)),
 		logonDelay: newLogonDelayInput(cfg.AutostartDelay),
 		stop:       newStopInput(cfg),
+		logs:       newLogInput(cfg),
 		backoff:    newRestartToggle(cfg.RestartMaxDelay != "", "1m"),
 		limited:    newRestartToggle(cfg.Limit() > 0, "5"),
 	}
@@ -123,9 +128,13 @@ func (e *taskEditor) dirty() bool {
 	if err != nil || method != e.original.StopMethod || timeout != e.original.StopTimeout {
 		return true
 	}
+	draft := e.draft
+	if err := e.logs.apply(&draft, e.original); err != nil {
+		return true
+	}
 	delay, err := e.logonDelay.duration()
 	if err != nil || delay != e.original.AutostartDelay ||
-		e.name != e.originalName || e.args.dirty() || !reflect.DeepEqual(e.draft, e.original) ||
+		e.name != e.originalName || e.args.dirty() || !reflect.DeepEqual(draft, e.original) ||
 		e.backoff.enabled != (e.original.RestartMaxDelay != "") || e.limited.enabled != (e.original.Limit() > 0) ||
 		len(e.rules) != len(e.original.Environment) {
 		return true
@@ -198,6 +207,9 @@ func (e *taskEditor) result() (string, config.Config, error) {
 			*opt.path = opt.value
 		}
 	}
+	if err := e.logs.apply(&cfg, e.original); err != nil {
+		return fail(pageStreams, err)
+	}
 	seen := make(map[string]int)
 	for i, r := range e.rules {
 		if err := config.ValidateEnvName(r.name); err != nil {
@@ -220,7 +232,7 @@ func (e *taskEditor) view(c *ui.Context, w *mygo.Window) {
 	msg := i18n.Text()
 	tabs(c, &e.page, msg.GUIGeneral, msg.GUIRestartAndStop, msg.GUIStreams, msg.GUIEnvironment)
 	body := ui.Scroll(c.Key(e.page)).Grow(1).FillWidth().Padding(16).Gap(11)
-	if _, h := c.Size(); e.page == pageRestart || e.page == pageBasic && h < 410 {
+	if _, h := c.Size(); e.page == pageRestart || e.page == pageStreams || e.page == pageBasic && h < 410 {
 		body.Padding(10, 16).Gap(6)
 	}
 	body.Children(func() {
@@ -276,6 +288,8 @@ func (e *taskEditor) streams(c *ui.Context, w *mygo.Window) {
 	editorPath(c, w, msg.GUIStderr, &e.draft.Stderr, "NUL", pickFile)
 	editorHint(c, msg.GUIStreamHint)
 	editorHint(c, msg.GUIAppendHint)
+	ui.Divider(c)
+	e.logs.view(c, e.original, e.draft)
 }
 
 type pathKind int

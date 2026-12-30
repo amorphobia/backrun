@@ -1,0 +1,5 @@
+{
+  "AppCheckLogNUL": "Output goes to NUL. Log settings have no effect on this stream",
+  "AppCheckLogInUse": "File in use. Append access was not verified while the task is active",
+  "AppCheckLogLink": "Rotation requires a separate file with no additional hard links or reparse points"
+}

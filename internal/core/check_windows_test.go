@@ -158,3 +158,27 @@ func TestPreviewSkipsNetwork(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckRotation(t *testing.T) {
+	task := taskForCheck(t)
+	task.Config.LogTimestamp = "stdout"
+	checkLevels(t, task, map[string]string{"stdout": "warning"})
+	task.Config.LogRotate = "online"
+	task.Config.Stdout = filepath.Join(t.TempDir(), "output")
+	checkLevels(t, task, nil)
+	if _, err := os.Stat(task.Config.Stdout); !os.IsNotExist(err) {
+		t.Fatalf("check created a file: %v", err)
+	}
+	path, err := windows.UTF16PtrFromString(task.Config.Stdout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(path, windows.FILE_APPEND_DATA, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, nil, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+	checkLevels(t, task, map[string]string{"stdout": "error"})
+	task.State = "Running"
+	checkLevels(t, task, nil)
+}

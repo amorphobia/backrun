@@ -80,10 +80,25 @@ type liveSettings struct {
 	resetAfter  time.Duration
 	stopMethod  string
 	stopTimeout time.Duration
+	log         logSettings
+}
+
+// Keep only the effective policy in the snapshot. Output paths remain hashed
+// in configV1 and no log contents or user-supplied size strings are published.
+type logSettings struct {
+	Timestamp string
+	Rotate    string
+	Size      int64
+	Interval  string
+	Keep      uint64
+}
+
+func logging(c config.Config) logSettings {
+	return logSettings{c.TimestampMode(), c.RotationMode(), c.RotationBytes(), c.RotationInterval(), c.RotationKeep()}
 }
 
 func settings(c config.Config) liveSettings {
-	return liveSettings{c.MaxDelay(), c.Limit(), c.ResetAfter(), c.StopMode(), c.StopDelay()}
+	return liveSettings{c.MaxDelay(), c.Limit(), c.ResetAfter(), c.StopMode(), c.StopDelay(), logging(c)}
 }
 
 // A nil slice means that comparison was unavailable.
@@ -114,6 +129,21 @@ func changes(before []byte, live liveSettings, saved config.Config) []string {
 	}
 	if live.stopTimeout != saved.StopDelay() {
 		keys = append(keys, "stop-timeout")
+	}
+	if live.log.Timestamp != saved.TimestampMode() {
+		keys = append(keys, "log-timestamp")
+	}
+	if live.log.Rotate != saved.RotationMode() {
+		keys = append(keys, "log-rotate")
+	}
+	if live.log.Size != saved.RotationBytes() {
+		keys = append(keys, "log-rotate-size")
+	}
+	if live.log.Interval != saved.RotationInterval() {
+		keys = append(keys, "log-rotate-interval")
+	}
+	if live.log.Keep != saved.RotationKeep() {
+		keys = append(keys, "log-rotate-keep")
 	}
 	return keys
 }

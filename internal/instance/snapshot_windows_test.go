@@ -299,6 +299,7 @@ func TestRetrySnapshotFits(t *testing.T) {
 	delay := time.Duration(math.MaxInt64)
 	s := snapshot{Created: now.UnixNano(), Fingerprints: fingerprints(config.Config{}), MaxDelay: delay, ResetAfter: delay}
 	s.ExeSHA256 = make([]byte, sha256.Size)
+	s.Log = &logSettings{Timestamp: "stderr", Rotate: "startup", Size: math.MaxInt64, Interval: "monthly", Keep: math.MaxUint64}
 	s.Runtime = Runtime{
 		Phase: Waiting, SupervisorPID: math.MaxUint32, StartedAt: now, UptimeSeconds: math.MaxInt64 / 1_000_000_000,
 		Version: "65535.65535.65535", Revision: strings.Repeat("a", 64), RestartCount: math.MaxUint64,
@@ -309,6 +310,38 @@ func TestRetrySnapshotFits(t *testing.T) {
 	data, err := json.Marshal(s)
 	if err != nil || len(data) > pageSize-4 {
 		t.Fatalf("snapshot uses %d bytes: %v", len(data), err)
+	}
+}
+
+func TestLogSettingsSnapshot(t *testing.T) {
+	name := fmt.Sprintf("%d-%s", os.Getpid(), t.Name())
+	cfg := config.Config{Executable: `C:\test.exe`, Stdout: `C:\out.log`, LogTimestamp: "stdout", LogRotate: "online",
+		LogRotateSize: "1GiB", LogRotateInterval: "daily", LogRotateKeep: "7"}
+	p := Publish(name, cfg)
+	if p == nil {
+		t.Fatal("could not create mapping")
+	}
+	defer p.Close()
+	p.Started(1, time.Now(), 0)
+	edit := cfg
+	edit.LogRotateSize, edit.LogRotateInterval, edit.LogRotateKeep = "1024MiB", "1d", "07"
+	if d := Read(name, edit); d == nil || d.ConfigState != ConfigApplied {
+		t.Fatalf("equivalent log settings: %+v", d)
+	}
+	before := config.Config{Executable: cfg.Executable, Stdout: cfg.Stdout}
+	keys := []string{"log-timestamp", "log-rotate", "log-rotate-size", "log-rotate-interval", "log-rotate-keep"}
+	if d := Read(name, before); d == nil || !slices.Equal(d.ChangedKeys, keys) ||
+		d.ConfigText() != "待重启（日志时间戳、日志轮转、轮转大小、轮转周期、保留份数）" {
+		t.Fatalf("changed log settings: %+v", d)
+	}
+	// Old supervisors have exactly the same configV1 layout, with no log policy.
+	p.data.Log = nil
+	p.send()
+	if d := Read(name, before); d == nil || d.ConfigState != ConfigApplied {
+		t.Fatalf("legacy log defaults: %+v", d)
+	}
+	if d := Read(name, cfg); d == nil || !slices.Equal(d.ChangedKeys, ChangedKeys(before, cfg)) {
+		t.Fatalf("legacy log diff: %+v", d)
 	}
 }
 

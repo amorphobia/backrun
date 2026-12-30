@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/i18n"
+	"github.com/amorphobia/backrun/internal/instance"
+	"github.com/amorphobia/backrun/internal/logfile"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"golang.org/x/sys/windows"
 )
@@ -90,7 +93,7 @@ func Check(t scheduler.Task, preview bool) ([]CheckResult, error) {
 	}
 	c := t.Config
 	for _, p := range []*string{&c.Stdin, &c.Stdout, &c.Stderr} {
-		if strings.EqualFold(*p, "NUL") || strings.EqualFold(*p, `\\.\NUL`) {
+		if config.IsNullStream(*p) {
 			*p = ""
 		}
 	}
@@ -102,11 +105,17 @@ func Check(t scheduler.Task, preview bool) ([]CheckResult, error) {
 	} else if t.State == "Unknown" {
 		def.Level, def.Message = "warning", i18n.Text().AppCheckUnknown
 	}
+	rotate := c.RotationMode() != "off"
+	noFiles := c.Stdout == "" && c.Stderr == ""
 	probe := func(key, path string) CheckResult {
 		if preview && strings.HasPrefix(filepath.FromSlash(path), `\\`) {
 			return CheckResult{key, "warning", path, i18n.Text().AppCheckPreview}
 		}
-		return checkPath(key, path, self)
+		if path == "" && (key == "stdout" || key == "stderr") &&
+			(c.TimestampMode() == key || noFiles && (rotate || c.TimestampMode() == "both")) {
+			return CheckResult{key, "warning", "NUL", i18n.Text().AppCheckLogNUL}
+		}
+		return checkPath(key, path, self, rotate, &t)
 	}
 	return []CheckResult{
 		def,
@@ -119,7 +128,7 @@ func Check(t scheduler.Task, preview bool) ([]CheckResult, error) {
 	}, nil
 }
 
-func checkPath(key, path string, self os.FileInfo) CheckResult {
+func checkPath(key, path string, self os.FileInfo, rotate bool, task *scheduler.Task) CheckResult {
 	output := key == "stdout" || key == "stderr"
 	if (key == "stdin" || output) && path == "" {
 		return CheckResult{key, "ok", "NUL", i18n.Text().AppCheckNUL}
@@ -159,7 +168,27 @@ func checkPath(key, path string, self os.FileInfo) CheckResult {
 	if key == "supervisor" || key == "executable" {
 		return CheckResult{key, "ok", path, i18n.Text().AppCheckFileExists}
 	}
-	if err := probeStream(path, output); err != nil {
+	if output && rotate {
+		err = logfile.Probe(path)
+	} else {
+		err = probeStream(path, output)
+	}
+	if err != nil {
+		if output && task.State == "Running" && errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+			// The running instance may own this file exclusively, even if
+			// rotation has just been disabled in the saved configuration.
+			owned := rotate
+			if runtime := Runtime(*task); runtime != nil {
+				owned = (rotate || slices.Contains(runtime.ChangedKeys, "log-rotate")) &&
+					!slices.Contains(runtime.ChangedKeys, key) && runtime.Phase != instance.Waiting
+			}
+			if owned {
+				return CheckResult{key, "ok", path, i18n.Text().AppCheckLogInUse}
+			}
+		}
+		if output && rotate && errors.Is(err, windows.ERROR_NOT_SUPPORTED) {
+			return CheckResult{key, "error", path, i18n.Text().AppCheckLogLink}
+		}
 		return CheckResult{key, "error", path, accessFailure(err)}
 	}
 	if output {

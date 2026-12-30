@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29', 'T30')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29', 'T30'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29', 'T30', 'T31')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29', 'T30', 'T31'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -109,7 +109,16 @@ function Remove-Demo([string] $Name) {
 
 function Get-Observations([string] $Name, [string] $Kind = 'start') {
     Get-ChildItem -LiteralPath $scratch -Filter "$Name.$Kind-*.json" |
-        ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw -Encoding utf8 | ConvertFrom-Json } |
+        ForEach-Object {
+            # The new name can be visible before the publisher closes its
+            # rename handle. Share delete so we can read the completed JSON.
+            $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+            $file = [IO.File]::Open($_.FullName, 'Open', 'Read', $share)
+            try {
+                $reader = [IO.StreamReader]::new($file, [Text.Encoding]::UTF8)
+                try { $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
+            } finally { $file.Dispose() }
+        } |
         Sort-Object Millis
 }
 
@@ -1611,6 +1620,81 @@ function Test-T30([string] $Base) {
     $entry = $raw[0].Properties[1].Value | ConvertFrom-Json
     Assert-Result ($entry.v -eq 1 -and $entry.name -ceq $Name -and $entry.args.code -eq 23 -and
         $entry.args.count -eq 0 -and $entry.args.delay -ceq '1m0s') 'Missing structured retry data'
+}
+
+function Test-T31([string] $Name) {
+    function Assert-StampedLine([string] $Path, [string] $Payload) {
+        $bytes = [IO.File]::ReadAllBytes($Path)
+        Assert-Result ($bytes.Length -eq 28 -and
+            [Text.Encoding]::ASCII.GetString($bytes, 0, 24) -cmatch '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{3} $' -and
+            [Convert]::ToHexString($bytes, 24, 4) -ceq $Payload) "Wrong timestamp or payload in $Path"
+    }
+    function Get-OnlyArchive {
+        $files = @(Get-ChildItem -LiteralPath $scratch -File -Filter 'T31.*.log' |
+            Where-Object { $_.FullName -ne $other -and $_.Name -cmatch '^T31\.\d{8}-\d{6}\.\d{3}\.log$' })
+        Assert-Result ($files.Count -eq 1) "Expected one archive, found $($files.Count)"
+        return $files[0].FullName
+    }
+
+    $log = Join-Path $scratch 'T31.log'
+    # An unrelated file that matches the archive pattern must survive pruning.
+    $other = Join-Path $scratch 'T31.20000101-123456.789.log'
+    [IO.File]::WriteAllText($other, 'untouched')
+    $pending.Add($Name)
+    $null = Invoke-CLI @('add', $Name, $helper, '-o', $log, '-e', $log, '--log-timestamp', 'both',
+        '--log-rotate=online', '--log-rotate-size', '28B', '--log-rotate-interval', '1d', '-k', '1',
+        '--', (Join-Path $scratch $Name), '0', '0s', '--probe-runtime')
+    $null = Confirm-TestTask $Name
+    $null = Invoke-CLI @('set', $Name, 'log-timestamp', 'stdout') -Fail
+    $info = Invoke-CLI @('info', $Name, '-j') | ConvertFrom-Json
+    Assert-Result ($info.logTimestamp -ceq 'both' -and $info.logRotate -ceq 'online' -and
+        $info.logRotateSize -ceq '28B' -and $info.logRotateInterval -ceq 'daily' -and
+        $info.logRotateKeep -eq 1) 'Unexpected log settings in info'
+    $settings = ([xml](Invoke-CLI @('export', $Name, '-'))).DocumentElement.Log
+    Assert-Result ($settings.Timestamp -ceq 'both' -and $settings.Rotate -ceq 'online' -and
+        $settings.RotateSize -ceq '28B' -and $settings.RotateInterval -ceq 'daily' -and
+        $settings.RotateKeep -ceq '1') 'Missing log settings in XML'
+    $null = Invoke-CLI @('check', $Name)
+    Assert-Result (!(Test-Path -LiteralPath $log)) 'Checking the log created it'
+
+    # Each binary line is 4 bytes plus the 24-byte timestamp. The first line
+    # reaches the size limit before the second is written to the same stream.
+    $null = Invoke-CLI @('start', $Name)
+    $seen = Wait-Observation $Name
+    $live = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($live.configState -ceq 'applied') 'Initial log settings not applied'
+    $null = Invoke-CLI @('check', $Name)
+    # The live process must keep the old size until the next start.
+    $null = Invoke-CLI @('set', $Name, 'log-rotate-size', '0')
+    $live = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($live.configState -ceq 'pending' -and
+        ($live.changedKeys -join ',') -ceq 'log-rotate-size') 'Incorrect pending log settings'
+    [IO.File]::WriteAllText((Join-Path $scratch "$Name.release-$($seen.PID)"), '')
+    Wait-Ready $Name
+    $first = Get-OnlyArchive
+    Assert-StampedLine $first 'FF4F000A'
+    Assert-StampedLine $log 'FE45000A'
+    $last = [Convert]::ToHexString([IO.File]::ReadAllBytes($log))
+
+    # Cross local midnight without waiting for 24 hours. The startup-only
+    # path must rotate before launch, then let the target write directly.
+    $null = Invoke-CLI @('set', $Name, 'log-rotate', 'startup')
+    $null = Invoke-CLI @('reset', $Name, 'log-timestamp')
+    [IO.File]::SetLastWriteTime($log, [DateTime]::Today.AddSeconds(-1))
+    $null = Invoke-CLI @('check', $Name)
+    Assert-Result ((Get-OnlyArchive) -ceq $first -and
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($log)) -ceq $last) 'Check rotated or changed a log'
+    $null = Invoke-CLI @('start', $Name)
+    $seen = Wait-Observation $Name 2
+    $live = Wait-RuntimePhase $Name 'running'
+    Assert-Result ($live.configState -ceq 'applied') 'New log settings not applied after restart'
+    [IO.File]::WriteAllText((Join-Path $scratch "$Name.release-$($seen.PID)"), '')
+    Wait-Ready $Name
+    $second = Get-OnlyArchive
+    Assert-Result (!(Test-Path -LiteralPath $first) -and [IO.File]::ReadAllText($other) -ceq 'untouched' -and
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($second)) -ceq $last -and
+        [Convert]::ToHexString([IO.File]::ReadAllBytes($log)) -ceq 'FF4F000AFE45000A') 'Startup rotation or retention failed'
+    Remove-Demo $Name
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

@@ -14,7 +14,7 @@ import (
 const procThreadAttributeJobList = 0x0002000D
 
 func runOnce(c config.Config, env []uint16, log *events, round *attempt) (uint32, *failure) {
-	var std streams
+	std := streams{log: log}
 	defer std.close()
 	if f := std.prepare(c); f != nil {
 		return 0, f

@@ -38,6 +38,7 @@ type snapshot struct {
 	Created      int64         // Supervisor creation time distinguishes reused PIDs.
 	ExeSHA256    []byte        `json:"sha256,omitempty"`
 	Fingerprints []byte        `json:"configV1,omitempty"`
+	Log          *logSettings  `json:"log,omitempty"`
 	MaxDelay     time.Duration `json:"cap,omitempty"`
 	ResetAfter   time.Duration `json:"stable,omitempty"`
 }
@@ -99,6 +100,7 @@ func Publish(name string, cfg config.Config) *Publisher {
 	p.stop = newSignal(&attr, key, &p.data, "stop")
 	p.force = newSignal(&attr, key, &p.data, "force")
 	p.data.Fingerprints = fingerprints(cfg)
+	p.data.Log = new(logging(cfg))
 	p.data.MaxDelay, p.data.ResetAfter = cfg.MaxDelay(), cfg.ResetAfter()
 	p.data.RestartLimit = new(cfg.Limit())
 	return p
@@ -199,6 +201,10 @@ func Read(name string, saved config.Config) *Details {
 	if s.StopMethod != "" {
 		live.stopMethod = s.StopMethod
 		live.stopTimeout, _ = time.ParseDuration(s.StopTimeout)
+	}
+	// Supervisors from before 0.21 always used direct redirection.
+	if s.Log != nil {
+		live.log = *s.Log
 	}
 	d.ChangedKeys = changes(s.Fingerprints, live, saved)
 	switch {

@@ -384,7 +384,7 @@ func (m *manager) details(c *ui.Context, task scheduler.Task) {
 func labelWidth(c *ui.Context, minimum float32) float32 {
 	msg := i18n.Text()
 	width := minimum
-	for _, label := range []string{msg.GUIStdout, msg.GUIDirectory, msg.GUILiveStopPolicy} {
+	for _, label := range []string{msg.GUIStdout, msg.GUIDirectory, msg.GUILiveStopPolicy, msg.AppLabelLogRotateInterval, msg.AppLabelLogRotateKeep} {
 		w, _ := c.MeasureText(0, ui.Span{Text: label, Size: c.Theme().FontSize})
 		width = max(width, w+2)
 	}
@@ -493,6 +493,7 @@ func (m *manager) process(c *ui.Context, task scheduler.Task) {
 	property(c, msg.GUIStdin, cmp.Or(cfg.Stdin, "NUL"))
 	m.outputRow(c, task, "stdout", msg.GUIStdout, cfg.Stdout)
 	m.outputRow(c, task, "stderr", msg.GUIStderr, cfg.Stderr)
+	m.logSettings(c, task)
 	property(c, msg.GUIScheduledTask, `\Backrun\`+task.Name)
 }
 

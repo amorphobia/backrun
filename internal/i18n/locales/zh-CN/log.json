@@ -1,0 +1,5 @@
+{
+  "AppCheckLogNUL": "输出为 NUL，日志设置对该流无效",
+  "AppCheckLogInUse": "文件正在使用，运行期间未验证追加权限",
+  "AppCheckLogLink": "轮转需要独立文件，不支持多重硬链接或重解析点"
+}

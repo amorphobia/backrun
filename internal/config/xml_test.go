@@ -13,6 +13,7 @@ func TestXMLRoundTrip(t *testing.T) {
 		Arguments:        []string{"", " ", "a b", "  前后  ", "引号\"'", "end\\", "a b\\", "&", "<", "]]>", "\t\n\r\n", "中文", ""},
 		WorkingDirectory: `D:\work`, Stdin: `D:\in`, Stdout: `D:\out`, Stderr: `D:\err`,
 		Restart: "on-failure", RestartDelay: "3s",
+		LogTimestamp: "both", LogRotate: "online", LogRotateSize: "512KiB", LogRotateInterval: "weekly", LogRotateKeep: "4",
 		RestartMaxDelay: "1m", RestartLimit: "3", RestartResetAfter: "120s",
 		StopMethod: "ctrl-c", StopTimeout: "1250ms",
 	}
@@ -34,7 +35,7 @@ func TestXMLRoundTrip(t *testing.T) {
 func TestXMLDefaults(t *testing.T) {
 	c := Config{Executable: `C:\a.exe`}
 	data, err := Encode(c)
-	if err != nil || strings.Contains(data, "Restart") || strings.Contains(data, "WorkingDirectory") || strings.Contains(data, "<Stop") {
+	if err != nil || strings.Contains(data, "Restart") || strings.Contains(data, "WorkingDirectory") || strings.Contains(data, "<Stop") || strings.Contains(data, "<Log") {
 		t.Fatalf("unexpected defaults %q, error %v", data, err)
 	}
 	got, err := Decode(data)
@@ -88,6 +89,11 @@ func TestXMLRejectsUnknownOrCorruptData(t *testing.T) {
 		"argument outside list": start + "<Process>" + exe + "<Arg/></Process>" + end,
 		"nested argument":       start + "<Process>" + exe + "<Arguments><Arg><Arg/></Arg></Arguments></Process>" + end,
 		"mixed content":         start + "text" + process + end,
+		"empty timestamp":       start + process + "<Log><Timestamp/></Log>" + end,
+		"repeated log":          start + process + "<Log/><Log/>" + end,
+		"repeated rotate":       start + process + "<Log><Rotate>off</Rotate><Rotate>online</Rotate></Log>" + end,
+		"misplaced keep":        start + process + "<RotateKeep>2</RotateKeep>" + end,
+		"no rotation condition": start + process + "<Log><Rotate>startup</Rotate><RotateSize>0</RotateSize></Log>" + end,
 		"bad executable":        strings.Replace(good, `C:\a.exe`, "relative", 1),
 		"empty policy":          start + process + "<Restart><Policy/></Restart>" + end,
 		"unknown policy":        start + process + "<Restart><Policy>sometimes</Policy></Restart>" + end,

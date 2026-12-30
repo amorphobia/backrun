@@ -160,7 +160,7 @@ func (m Message) format(id uint32, t *i18n.Messages) (string, string) {
 		return "", ""
 	}
 	switch id {
-	case Config, Process, Job, Stream, CLIFailed, GUIFailed:
+	case Config, Process, Job, Stream, LogWrite, LogRotate, LogCleanup, CLIFailed, GUIFailed:
 		return a.failure(id, t)
 	case Started, Completed, Stopped:
 		if a != (arguments{}) {
@@ -279,6 +279,7 @@ func (a arguments) failure(id uint32, t *i18n.Messages) (string, string) {
 	if id == CLIFailed && a == (arguments{}) {
 		return "parse-failed", t.EventParseFailure
 	}
+	logIssue := id == LogWrite || id == LogRotate || id == LogCleanup
 	win32, hr := a.Win32, a.HRESULT
 	a.Win32, a.HRESULT = nil, nil
 	var key, text string
@@ -288,7 +289,10 @@ func (a arguments) failure(id uint32, t *i18n.Messages) (string, string) {
 		if stage == "" {
 			return "", ""
 		}
-		key, text = "task-failed", fmt.Sprintf(t.EventTaskFailure, stage)
+		key, text = "task-failed", stage
+		if !logIssue {
+			text = fmt.Sprintf(t.EventTaskFailure, stage)
+		}
 	case id == GUIFailed && a == (arguments{Operation: a.Operation}):
 		op := operationText(a.Operation, t)
 		if op == "" {
@@ -307,7 +311,7 @@ func (a arguments) failure(id uint32, t *i18n.Messages) (string, string) {
 		text = fmt.Sprintf(t.EventWindowsFailure, text, *win32)
 	case hr != nil:
 		text = fmt.Sprintf(t.EventCOMFailure, text, *hr)
-	case id < 400:
+	case id < 400 && !logIssue:
 		text = fmt.Sprintf(t.EventBackrunFailure, text, 0xE0000000|id)
 	}
 	return key, text

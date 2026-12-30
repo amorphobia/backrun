@@ -44,6 +44,9 @@ func TestLocalizeEventsOnRead(t *testing.T) {
 		{Config, Failure("environment", fmt.Errorf("secret")), "environment failed (Backrun 0xE0000065)", "准备目标进程环境 失败，Backrun 0xE0000065"},
 		{Process, Failure("CreateProcessW", err), "CreateProcessW failed (Win32 32)", "CreateProcessW 失败，Win32 32"},
 		{Job, Failure("wait-job", comFailure{}), "termination failed (HRESULT 0x80070005)", "确认进程树退出 失败，HRESULT 0x80070005"},
+		{LogWrite, Failure("stdout", err), "Writing the stdout log failed (Win32 32)", "写入 stdout 日志失败，Win32 32"},
+		{LogRotate, Failure("stderr", err), "Rotating the stderr log failed (Win32 32)", "轮转 stderr 日志失败，Win32 32"},
+		{LogCleanup, Failure("stdout", err), "Managing stdout log archives failed (Win32 32)", "管理 stdout 日志归档失败，Win32 32"},
 		{Stream, Failure("stdout", err), "Opening stdout failed (Win32 32)", "打开 stdout 失败，Win32 32"},
 		{Exit, ExitCode(23), "exited with code 23", "退出码 23"},
 		{Restart, Retry(0, 0, 10*time.Millisecond), "Restarting in 10ms", "已连续重启 0 次，计划在 10ms 后重启"},
@@ -172,6 +175,7 @@ func TestRejectUntrustedEventFields(t *testing.T) {
 	}{
 		{GUIFailed, GUIFailure("secret", nil)},
 		{ProgramStarted, Program("CLI import secret", 0, nil)},
+		{LogWrite, Failure("secret", windows.ERROR_ACCESS_DENIED)},
 		{Stream, Failure("secret", windows.ERROR_ACCESS_DENIED)},
 		{Stream, Failure("CreateProcessW", windows.ERROR_ACCESS_DENIED)},
 		{StopFallback, Unavailable("secret")},

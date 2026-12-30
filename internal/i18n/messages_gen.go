@@ -42,6 +42,9 @@ type Messages struct {
 	AppCheckInvalid               string
 	AppCheckIssue                 string
 	AppCheckLog                   string
+	AppCheckLogInUse              string
+	AppCheckLogLink               string
+	AppCheckLogNUL                string
 	AppCheckMissingOutput         string
 	AppCheckNUL                   string
 	AppCheckOtherSupervisor       string
@@ -88,6 +91,11 @@ type Messages struct {
 	AppLabelDirectory             string
 	AppLabelEnvironment           string
 	AppLabelExecutable            string
+	AppLabelLogRotate             string
+	AppLabelLogRotateInterval     string
+	AppLabelLogRotateKeep         string
+	AppLabelLogRotateSize         string
+	AppLabelLogTimestamp          string
 	AppLabelRestart               string
 	AppLabelRestartLimit          string
 	AppLabelRestartMax            string
@@ -108,7 +116,14 @@ type Messages struct {
 	AppLogFileRequired            string
 	AppLogMissing                 string
 	AppLogNotRegular              string
+	AppLogRotateCondition         string
+	AppLogRotateIntervalInvalid   string
+	AppLogRotateInvalid           string
+	AppLogRotateKeepInvalid       string
+	AppLogRotateSizeInvalid       string
 	AppLogStreamMissing           string
+	AppLogTimestampInvalid        string
+	AppLogTimestampShared         string
 	AppLogUnconfigured            string
 	AppLogUnknown                 string
 	AppMinutesSuffix              string
@@ -302,6 +317,7 @@ type Messages struct {
 	CLILiveStopTimeout            string
 	CLILogDetail                  string
 	CLILogExample                 string
+	CLILogPolicyDetail            string
 	CLILogSummary                 string
 	CLIMaxDelay                   string
 	CLIMissingArgumentSeparator   string
@@ -335,8 +351,13 @@ type Messages struct {
 	CLIOptionLimit                string
 	CLIOptionListJSON             string
 	CLIOptionLogGUI               string
+	CLIOptionLogRotate            string
+	CLIOptionLogRotateInterval    string
+	CLIOptionLogRotateKeep        string
+	CLIOptionLogRotateSize        string
 	CLIOptionLogStderr            string
 	CLIOptionLogStdout            string
+	CLIOptionLogTimestamp         string
 	CLIOptionMaxDelay             string
 	CLIOptionRebind               string
 	CLIOptionRepairPreview        string
@@ -485,6 +506,9 @@ type Messages struct {
 	EventStageDirectory           string
 	EventStageEnvironment         string
 	EventStageExecutable          string
+	EventStageLogCleanup          string
+	EventStageLogRotate           string
+	EventStageLogWrite            string
 	EventStageOpenError           string
 	EventStageOpenInput           string
 	EventStageOpenOutput          string
@@ -631,6 +655,23 @@ type Messages struct {
 	GUILoadingEvents              string
 	GUILoadingTasks               string
 	GUILocalVersion               string
+	GUILogBoth                    string
+	GUILogDaily                   string
+	GUILogHourly                  string
+	GUILogIntervalHint            string
+	GUILogKeepHint                string
+	GUILogMonthly                 string
+	GUILogOnline                  string
+	GUILogPending                 string
+	GUILogRotateHint              string
+	GUILogSelectInterval          string
+	GUILogSelectMode              string
+	GUILogSelectTimestamp         string
+	GUILogSizeHint                string
+	GUILogSizeUnit                string
+	GUILogStartup                 string
+	GUILogTimestampHint           string
+	GUILogWeekly                  string
 	GUILogonDelay                 string
 	GUILogonDelayHint             string
 	GUILogonDelayInvalid          string

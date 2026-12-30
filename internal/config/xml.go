@@ -21,6 +21,7 @@ type documentXML struct {
 	Autostart      *bool  `xml:",omitempty"`
 	AutostartDelay string `xml:",omitempty"`
 	Process        processXML
+	Log            *logXML         `xml:",omitempty"`
 	Restart        *restartXML     `xml:",omitempty"`
 	Stop           *stopXML        `xml:",omitempty"`
 	Environment    *environmentXML `xml:",omitempty"`
@@ -33,6 +34,14 @@ type processXML struct {
 	Stdin            string   `xml:",omitempty"`
 	Stdout           string   `xml:",omitempty"`
 	Stderr           string   `xml:",omitempty"`
+}
+
+type logXML struct {
+	Timestamp      string `xml:",omitempty"`
+	Rotate         string `xml:",omitempty"`
+	RotateSize     string `xml:",omitempty"`
+	RotateInterval string `xml:",omitempty"`
+	RotateKeep     string `xml:",omitempty"`
 }
 
 type restartXML struct {
@@ -79,6 +88,13 @@ func (c Config) document(root xml.Name) documentXML {
 			Stdin:            c.Stdin, Stdout: c.Stdout, Stderr: c.Stderr,
 		},
 	}
+	log := logXML{
+		Timestamp: c.LogTimestamp, Rotate: c.LogRotate, RotateSize: c.LogRotateSize,
+		RotateInterval: normalizeInterval(c.LogRotateInterval), RotateKeep: c.LogRotateKeep,
+	}
+	if log != (logXML{}) {
+		doc.Log = &log
+	}
 	restart := restartXML{
 		Policy: c.Restart, Delay: c.RestartDelay, MaxDelay: c.RestartMaxDelay,
 		Limit: c.RestartLimit, ResetAfter: c.RestartResetAfter,
@@ -107,10 +123,11 @@ func (c Config) document(root xml.Name) documentXML {
 // Both formats share the same process settings. Only an export can
 // contain the metadata stored elsewhere in a registered task.
 var children = map[string][]string{
-	"Backrun":     {"Process", "Restart", "Stop", "Environment"},
-	"BackrunTask": {"Name", "Description", "Autostart", "AutostartDelay", "Process", "Restart", "Stop", "Environment"},
+	"Backrun":     {"Process", "Log", "Restart", "Stop", "Environment"},
+	"BackrunTask": {"Name", "Description", "Autostart", "AutostartDelay", "Process", "Log", "Restart", "Stop", "Environment"},
 	"Process":     {"Executable", "Arguments", "WorkingDirectory", "Stdin", "Stdout", "Stderr"},
 	"Arguments":   {"Arg"},
+	"Log":         {"Timestamp", "Rotate", "RotateSize", "RotateInterval", "RotateKeep"},
 	"Restart":     {"Policy", "Delay", "MaxDelay", "Limit", "ResetAfter"},
 	"Stop":        {"Method", "Timeout"},
 	"Environment": {"Variable", "Unset"},
@@ -183,6 +200,8 @@ func (c *parsedXML) decode(r io.Reader, root xml.Name) error {
 		"AutostartDelay": &autostartDelay,
 		"Executable":     &c.Executable, "WorkingDirectory": &c.WorkingDirectory,
 		"Stdin": &c.Stdin, "Stdout": &c.Stdout, "Stderr": &c.Stderr,
+		"Timestamp": &c.LogTimestamp, "Rotate": &c.LogRotate, "RotateSize": &c.LogRotateSize,
+		"RotateInterval": &c.LogRotateInterval, "RotateKeep": &c.LogRotateKeep,
 		"Policy": &c.Restart, "Delay": &c.RestartDelay,
 		"MaxDelay": &c.RestartMaxDelay, "Limit": &c.RestartLimit, "ResetAfter": &c.RestartResetAfter,
 		"Method": &c.StopMethod, "Timeout": &c.StopTimeout,
@@ -251,6 +270,7 @@ func (c *parsedXML) decode(r io.Reader, root xml.Name) error {
 	if !seen[root.Local] {
 		return errors.New(i18n.Text().AppXMLMissing)
 	}
+	c.LogRotateInterval = normalizeInterval(c.LogRotateInterval)
 	if seen["Autostart"] {
 		if autostart != "true" && autostart != "false" {
 			return errors.New(i18n.Text().AppXMLAutostart)

@@ -17,10 +17,13 @@ const (
 	Job          = 103
 	Stream       = 104
 	RestartLimit = 105
+	LogWrite     = 106
 
 	Exit         = 201
 	Restart      = 202
 	StopFallback = 203
+	LogRotate    = 204
+	LogCleanup   = 205
 
 	Started      = 301
 	Completed    = 302
@@ -66,7 +69,7 @@ func (e Entry) LevelText() string {
 // returned by the newer Windows Event Log query API.
 func eventType(id uint32) uint16 {
 	switch id {
-	case Exit, Restart, StopFallback:
+	case Exit, Restart, StopFallback, LogRotate, LogCleanup:
 		return windows.EVENTLOG_WARNING_TYPE
 	case Started, Completed, Stopped, GracefulStop, ForcedStop, ProgramStarted, ProgramExited, TaskCreated, TaskUpdated, TaskDeleted:
 		return windows.EVENTLOG_INFORMATION_TYPE

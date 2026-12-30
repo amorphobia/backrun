@@ -70,6 +70,25 @@ func TestAddAutostartDelayOnly(t *testing.T) {
 	}
 }
 
+func TestAddLogOptions(t *testing.T) {
+	long := []string{"--stdout=worker.log", "--log-timestamp", "stdout", "--log-rotate", "online",
+		"--log-rotate-size", "0", "--log-rotate-interval", "daily", "--log-rotate-keep=5"}
+	for _, args := range [][]string{
+		slices.Concat([]string{"demo", "app.exe"}, long),
+		slices.Concat(long, []string{"demo", "app.exe"}),
+		slices.Concat([]string{"demo"}, long, []string{"app.exe"}),
+		{"-b", "0", "demo", "-p=stdout", "-R", "online", "app.exe", "-k", "5", "-o", "worker.log", "-I", "1d"},
+	} {
+		input := slices.Concat([]string{"add"}, args, []string{"--", "--log-rotate=off"})
+		r, err := Parse(input)
+		c := r.Config
+		if err != nil || c.LogTimestamp != "stdout" || c.LogRotate != "online" || c.LogRotateSize != "0" ||
+			c.LogRotateInterval != "daily" || c.LogRotateKeep != "5" || !slices.Equal(c.Arguments, []string{"--log-rotate=off"}) {
+			t.Errorf("Parse(%q) = %+v, %v", input, r, err)
+		}
+	}
+}
+
 func TestAddOptionBoundaries(t *testing.T) {
 	for _, args := range [][]string{{"add", "demo", "-h"}, {"add", "demo", "app.exe", "-a", "--help"}} {
 		if r, err := Parse(args); err != nil || !r.Help || r.Command != "add" {
@@ -105,6 +124,11 @@ func TestAddInvalidOptions(t *testing.T) {
 		{"demo", "--unknown", "app.exe"}, {"demo", "app.exe", "-j"},
 		{"demo", "app.exe", "--description", "--"}, {"demo", "app.exe", "-o"}, {"-d", "-a", "demo", "app.exe"},
 		{"demo", "app.exe", "--stdin="}, {"demo", "app.exe", "--autostart=yes"},
+		{"demo", "app.exe", "-o", "out.log", "-e", "OUT.log", "-p", "stdout"},
+		{"demo", "app.exe", "--log-rotate-size=0", "-R", "online"},
+		{"demo", "app.exe", "-R", "startup", "--log-rotate=online"},
+		{"demo", "app.exe", "--log-timestamp=true"}, {"demo", "app.exe", "-I", "12h"},
+		{"demo", "app.exe", "--log-rotate-size=1.5MiB"}, {"demo", "app.exe", "-k=-1"},
 		{"demo", "app.exe", "-r", "invalid"}, {"demo", "app.exe", "-t", "0s"},
 		{"demo", "app.exe", "-m", "4s"}, {"demo", "app.exe", "-m", "2s", "-t", "3s"},
 		{"demo", "app.exe", "-n=-1"}, {"demo", "app.exe", "-s", "0s"},

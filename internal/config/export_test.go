@@ -29,6 +29,7 @@ func TestExportRoundTrip(t *testing.T) {
 			Arguments: []string{"", "  前后  ", "引号\"'", "end\\", "]]>", "\t\n\r\n", "中文", ""},
 			Stdin:     `C:\files\in`, Stdout: `C:\files\out`, Stderr: `\\.\NUL`,
 			Restart: "on-failure", RestartDelay: "5000ms",
+			LogTimestamp: "stdout", LogRotate: "startup", LogRotateSize: "0", LogRotateInterval: "daily", LogRotateKeep: "5",
 			RestartMaxDelay: "2m", RestartLimit: "5", RestartResetAfter: "10m",
 			Environment: []EnvVar{
 				{Name: "A", Value: "  x=y 中文\t\r\n&<  "}, {Name: "B"},
@@ -72,6 +73,7 @@ func TestImportPaths(t *testing.T) {
 		    <Stdout>logs/出.txt</Stdout>
 		    <Stderr>nul</Stderr>
 		  </Process>
+		  <Log><Rotate>online</Rotate><RotateInterval>1mo</RotateInterval></Log>
 		  <Environment><Variable name="DIR">.\logs</Variable></Environment>
 		</b:BackrunTask>`
 	name, got, err := DecodeExport([]byte(data), `D:\apps\测试`)
@@ -80,6 +82,7 @@ func TestImportPaths(t *testing.T) {
 		Arguments: []string{"", "../config", " <x> "},
 		Stdin:     `D:\apps\in.txt`, Stdout: `D:\apps\测试\logs\出.txt`,
 		Environment: []EnvVar{{Name: "DIR", Value: `.\logs`}},
+		LogRotate:   "online", LogRotateInterval: "monthly",
 	}
 	if err != nil || name != "demo" || !reflect.DeepEqual(got, want) {
 		t.Fatalf("relative import: %q, %+v, %v", name, got, err)
@@ -114,6 +117,7 @@ func TestExportValidation(t *testing.T) {
 		"bad limit":     exportStart + name + process + "<Restart><Limit>SECRET</Limit></Restart>" + exportEnd,
 		"bad method":    exportStart + name + process + "<Stop><Method>SECRET</Method></Stop>" + exportEnd,
 		"bad timeout":   exportStart + name + process + "<Stop><Timeout>-10s</Timeout></Stop>" + exportEnd,
+		"bad log size":  exportStart + name + process + "<Log><RotateSize>SECRET</RotateSize></Log>" + exportEnd,
 		"bad rule":      exportStart + name + process + `<Environment><Unset name="A">SECRET</Unset></Environment>` + exportEnd,
 		"multiple":      good + good,
 		"mixed":         good + "SECRET",

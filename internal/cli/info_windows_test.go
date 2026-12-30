@@ -37,6 +37,7 @@ func TestInfoDefaults(t *testing.T) {
 		"executable": "D:\\App\\worker.exe", "arguments": []any{}, "workingDirectory": "D:\\App",
 		"environment": []any{},
 		"stdin":       "NUL", "stdout": "NUL", "stderr": "NUL", "restart": "never", "restartDelay": "5s",
+		"logTimestamp": "off", "logRotate": "off", "logRotateSize": "50MiB", "logRotateInterval": "off", "logRotateKeep": float64(0),
 		"restartMaxDelay": "", "restartLimit": float64(0), "restartResetAfter": "1m",
 		"stopMethod": "auto", "stopTimeout": "10s",
 		"lastRun": nil, "lastResult": nil, "lastResultMessage": nil,
@@ -51,6 +52,7 @@ func TestInfoDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, row := range []string{"启动参数    （无）", "环境变量    继承，无自定义规则", "上次运行    未知", "上次结果    未知",
+		"日志时间戳  off", "日志轮转    off", "轮转大小    50MiB", "轮转周期    off", "保留份数    不限",
 		"重启延迟    5s", "最大延迟    未设置（固定延迟）", "重启上限    不限", "稳定时长    1m", "停止方式    auto", "停止超时    10s"} {
 		if !strings.Contains(out.String(), row) {
 			t.Errorf("missing %q in %q", row, out.String())
@@ -108,6 +110,7 @@ func TestInfoSavedSettings(t *testing.T) {
 		Config: config.Config{
 			Description: "第一行\n第二行", Autostart: true, AutostartDelay: 30 * time.Second, Executable: "D:\\worker.exe", Arguments: slices.Clone(args),
 			WorkingDirectory: "D:\\work dir", Stdin: "D:\\in", Stdout: "D:\\out", Stderr: "D:\\err",
+			LogTimestamp: "both", LogRotate: "online", LogRotateSize: "100MiB", LogRotateInterval: "daily", LogRotateKeep: "10",
 			Restart: "on-failure", RestartDelay: "5000ms", RestartMaxDelay: "60s", RestartLimit: "5", RestartResetAfter: "2m",
 			StopMethod: "force", StopTimeout: "12000ms",
 		},
@@ -119,6 +122,7 @@ func TestInfoSavedSettings(t *testing.T) {
 	text := out.String()
 	for _, s := range []string{"\"第一行\\n第二行\"", "D:\\tools\\old.exe", "on-failure", "5000ms",
 		"登录自启    开启，延迟 30 秒", "最大延迟    60s", "重启上限    5 次", "稳定时长    2m",
+		"日志时间戳  both", "日志轮转    online", "轮转大小    100MiB", "轮转周期    daily", "保留份数    10",
 		"停止方式    force", "停止超时    12000ms（直接终止时不使用）"} {
 		if !strings.Contains(text, s) {
 			t.Errorf("missing %q in %q", s, text)
@@ -141,6 +145,8 @@ func TestInfoSavedSettings(t *testing.T) {
 	if got.Description != task.Config.Description || !got.Autostart || got.AutostartDelay != "30s" || !slices.Equal(got.Arguments, args) ||
 		got.WorkingDirectory != task.Config.WorkingDirectory || got.Stdin != task.Config.Stdin ||
 		got.Stdout != task.Config.Stdout || got.Stderr != task.Config.Stderr || got.Restart != "on-failure" ||
+		got.LogTimestamp != "both" || got.LogRotate != "online" || got.LogRotateSize != "100MiB" ||
+		got.LogRotateInterval != "daily" || got.LogRotateKeep != 10 ||
 		got.RestartMaxDelay != "60s" || got.RestartLimit != 5 || got.RestartResetAfter != "2m" ||
 		got.StopMethod != "force" || got.StopTimeout != "12000ms" ||
 		got.RestartDelay != "5000ms" || got.LastRun == nil || *got.LastRun != "2026-12-25T09:30:00" ||

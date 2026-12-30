@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"sync"
 	"time"
 
 	"github.com/amorphobia/backrun/internal/eventlog"
@@ -16,6 +17,7 @@ type failure struct {
 }
 
 type events struct {
+	mu    sync.Mutex
 	name  string
 	write func(uint32, eventlog.Message) error
 	last  map[uint32]time.Time
@@ -45,6 +47,8 @@ func (e *events) fail(f *failure) uint32 {
 }
 
 func (e *events) emit(id uint32, msg eventlog.Message) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	if e.last == nil {
 		e.last = make(map[uint32]time.Time)
 	}

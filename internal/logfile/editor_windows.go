@@ -1,5 +1,5 @@
-// Package logfile opens existing application output files. It never reads
-// the output itself or changes how the supervisor writes to it.
+// Package logfile opens existing application output files in editors and
+// manages redirected log output for the supervisor.
 package logfile
 
 import (
@@ -18,7 +18,7 @@ import (
 )
 
 func Configured(path string) bool {
-	return path != "" && !strings.EqualFold(path, "NUL") && !strings.EqualFold(filepath.FromSlash(path), `\\.\NUL`)
+	return !config.IsNullStream(path)
 }
 
 // Select falls back only for an unconfigured stream. A missing stdout file

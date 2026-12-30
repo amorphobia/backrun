@@ -25,12 +25,17 @@ func TestSameDefinitionForEdit(t *testing.T) {
 		"description": func(t *Task) { t.Config.Description = "new" },
 		"arguments":   func(t *Task) { t.Config.Arguments = []string{""} },
 		"environment": func(t *Task) { t.Config.Environment = []config.EnvVar{{Name: "MODE"}} },
+		"log":         func(t *Task) { t.Config.LogRotateKeep = "2" },
 	} {
 		changed := current
 		change(&changed)
 		if original.SameDefinition(changed) {
 			t.Errorf("missed concurrent change to %s", field)
 		}
+	}
+	original.Config.LogRotateInterval, current.Config.LogRotateInterval = "1d", "daily"
+	if !original.SameDefinition(current) {
+		t.Fatal("canonical interval from XML failed read-back comparison")
 	}
 }
 

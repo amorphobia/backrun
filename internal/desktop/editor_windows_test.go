@@ -19,6 +19,7 @@ func TestTaskEditorSnapshot(t *testing.T) {
 		RestartMaxDelay: "1m", RestartLimit: "5", RestartResetAfter: "2m",
 		StopMethod: "wm-close", StopTimeout: "1m30s",
 		Stdin: "D:/in", Stdout: "D:\\out", Stderr: "D:\\out",
+		LogTimestamp: "both", LogRotate: "online", LogRotateSize: "8192kib", LogRotateInterval: "weekly", LogRotateKeep: "07",
 		Environment: []config.EnvVar{
 			{Name: "MASK", Unset: true}, {Name: "EMPTY"},
 			{Name: "PATH", Expand: true, Value: "D:\\Bin;%PATH%"},

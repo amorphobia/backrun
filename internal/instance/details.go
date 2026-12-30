@@ -91,6 +91,16 @@ func (d *Details) ConfigText() string {
 				labels = append(labels, i18n.Text().AppLabelStopMethod)
 			case "stop-timeout":
 				labels = append(labels, i18n.Text().AppLabelStopTimeout)
+			case "log-timestamp":
+				labels = append(labels, i18n.Text().AppLabelLogTimestamp)
+			case "log-rotate":
+				labels = append(labels, i18n.Text().AppLabelLogRotate)
+			case "log-rotate-size":
+				labels = append(labels, i18n.Text().AppLabelLogRotateSize)
+			case "log-rotate-interval":
+				labels = append(labels, i18n.Text().AppLabelLogRotateInterval)
+			case "log-rotate-keep":
+				labels = append(labels, i18n.Text().AppLabelLogRotateKeep)
 			}
 		}
 		if len(labels) != 0 {

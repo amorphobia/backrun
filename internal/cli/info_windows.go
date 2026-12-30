@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,6 +41,11 @@ type taskInfo struct {
 	Stdin             string       `json:"stdin"`
 	Stdout            string       `json:"stdout"`
 	Stderr            string       `json:"stderr"`
+	LogTimestamp      string       `json:"logTimestamp"`
+	LogRotate         string       `json:"logRotate"`
+	LogRotateSize     string       `json:"logRotateSize"`
+	LogRotateInterval string       `json:"logRotateInterval"`
+	LogRotateKeep     uint64       `json:"logRotateKeep"`
 	Restart           string       `json:"restart"`
 	RestartDelay      string       `json:"restartDelay"`
 	RestartMaxDelay   string       `json:"restartMaxDelay"`
@@ -175,11 +181,32 @@ func describeTask(t scheduler.Task) taskInfo {
 		Executable: t.Config.Executable, Arguments: t.Config.Arguments, WorkingDirectory: values["working-directory"],
 		Environment: describeEnv(t.Config.Environment),
 		Stdin:       values["stdin"], Stdout: values["stdout"], Stderr: values["stderr"],
-		Restart: values["restart"], RestartDelay: values["restart-delay"],
+		LogTimestamp: values["log-timestamp"], LogRotate: values["log-rotate"],
+		LogRotateSize: values["log-rotate-size"], LogRotateInterval: values["log-rotate-interval"],
+		LogRotateKeep: t.Config.RotationKeep(),
+		Restart:       values["restart"], RestartDelay: values["restart-delay"],
 		RestartMaxDelay: values["restart-max-delay"], RestartLimit: t.Config.Limit(),
 		RestartResetAfter: values["restart-reset-after"],
 		StopMethod:        values["stop-method"], StopTimeout: values["stop-timeout"],
 		Supervisor: t.Command, TaskPath: scheduler.TaskPath(t.Name),
+	}
+}
+
+func (item taskInfo) streamRows() detailRows {
+	m := i18n.Text()
+	keep := m.CLIUnlimited
+	if item.LogRotateKeep != 0 {
+		keep = strconv.FormatUint(item.LogRotateKeep, 10)
+	}
+	return detailRows{
+		{m.CLIStdin, item.Stdin},
+		{m.CLIStdout, item.Stdout},
+		{m.CLIStderr, item.Stderr},
+		{m.AppLabelLogTimestamp, item.LogTimestamp},
+		{m.AppLabelLogRotate, item.LogRotate},
+		{m.AppLabelLogRotateSize, item.LogRotateSize},
+		{m.AppLabelLogRotateInterval, item.LogRotateInterval},
+		{m.AppLabelLogRotateKeep, keep},
 	}
 }
 
@@ -227,11 +254,9 @@ func info(out io.Writer, t scheduler.Task, asJSON bool) error {
 		{m.CLIWorkingDirectory, item.WorkingDirectory},
 		{m.CLIEnvironment, envInfoText(item.Environment)},
 		{},
-		{m.CLIStdin, item.Stdin},
-		{m.CLIStdout, item.Stdout},
-		{m.CLIStderr, item.Stderr},
-		{},
 	}
+	rows = append(rows, item.streamRows()...)
+	rows = append(rows, [2]string{})
 	rows = append(rows, item.policyRows()...)
 	rows = append(rows, detailRows{
 		{},

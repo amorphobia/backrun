@@ -60,10 +60,11 @@ func (c *commandHelp) findOption(name string) (option, error) {
 func commands() []commandHelp {
 	m := i18n.Text()
 	forceStopOption := option{"-f", "--force", "", m.CLIOptionForceStop}
+	settings := m.CLISettings + "\n\n" + m.CLILogPolicyDetail
 	return []commandHelp{
 		{
 			name: "add", usage: "<name> <path> [options] [-- <parameters...>]", summary: m.CLIAddSummary,
-			detail: m.CLIAddDetail,
+			detail: m.CLIAddDetail + "\n\n" + m.CLILogPolicyDetail,
 			options: []option{
 				{"-d", "--description", "<text>", m.CLIOptionDescription},
 				autostartOption.withDescription(m.CLIOptionAutostart),
@@ -72,6 +73,11 @@ func commands() []commandHelp {
 				{"-i", "--stdin", "<file>", m.CLIOptionStdin},
 				{"-o", "--stdout", "<file>", m.CLIOptionStdout},
 				{"-e", "--stderr", "<file>", m.CLIOptionStderr},
+				{"-p", "--log-timestamp", "<stream>", m.CLIOptionLogTimestamp},
+				{"-R", "--log-rotate", "<mode>", m.CLIOptionLogRotate},
+				{"-b", "--log-rotate-size", "<size>", m.CLIOptionLogRotateSize},
+				{"-I", "--log-rotate-interval", "<interval>", m.CLIOptionLogRotateInterval},
+				{"-k", "--log-rotate-keep", "<count>", m.CLIOptionLogRotateKeep},
 				{"-r", "--restart", "<policy>", m.CLIOptionRestart},
 				{"-t", "--restart-delay", "<duration>", m.CLIOptionRestartDelay},
 				{"-m", "--restart-max-delay", "<duration>", m.CLIOptionMaxDelay},
@@ -142,17 +148,17 @@ func commands() []commandHelp {
 		},
 		{
 			name: "get", usage: "<name> [<key> [<variable>]]", summary: m.CLIGetSummary,
-			detail:  m.CLIGetDetail + m.CLISettings,
+			detail:  m.CLIGetDetail + settings,
 			example: m.CLIGetExample,
 		},
 		{
 			name: "set", usage: "<name> <key> <value>", summary: m.CLISetSummary,
-			detail:  m.CLISetDetail + m.CLISettings,
+			detail:  m.CLISetDetail + settings,
 			example: m.CLISetExample,
 		},
 		{
 			name: "reset", usage: "<name> <key> [<variable>]", summary: m.CLIResetSummary,
-			detail:  m.CLIResetDetail + m.CLISettings,
+			detail:  m.CLIResetDetail + settings,
 			example: m.CLIResetExample,
 		},
 		{

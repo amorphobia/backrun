@@ -1,6 +1,10 @@
 package eventlog
 
-import "github.com/amorphobia/backrun/internal/i18n"
+import (
+	"fmt"
+
+	"github.com/amorphobia/backrun/internal/i18n"
+)
 
 func operationText(operation string, t *i18n.Messages) string {
 	switch operation {
@@ -78,6 +82,18 @@ func stageText(id uint32, stage string, t *i18n.Messages) string {
 		case "CreateJobObjectW", "SetInformationJobObject", "UpdateProcThreadAttribute(JOB_LIST)",
 			"QueryInformationJobObject":
 			return stage
+		}
+	case LogWrite, LogRotate, LogCleanup:
+		if stage != "stdout" && stage != "stderr" {
+			return ""
+		}
+		switch id {
+		case LogWrite:
+			return fmt.Sprintf(t.EventStageLogWrite, stage)
+		case LogRotate:
+			return fmt.Sprintf(t.EventStageLogRotate, stage)
+		case LogCleanup:
+			return fmt.Sprintf(t.EventStageLogCleanup, stage)
 		}
 	case Stream:
 		switch stage {

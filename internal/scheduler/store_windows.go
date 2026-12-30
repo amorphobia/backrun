@@ -286,13 +286,16 @@ func (a Task) SameDefinition(b Task) bool {
 }
 
 func sameConfig(a, b config.Config) bool {
-	// XML does not distinguish empty lists from absent lists.
+	// XML omits empty lists and persists calendar intervals by name.
 	for _, c := range []*config.Config{&a, &b} {
 		if len(c.Arguments) == 0 {
 			c.Arguments = nil
 		}
 		if len(c.Environment) == 0 {
 			c.Environment = nil
+		}
+		if c.LogRotateInterval != "" {
+			c.LogRotateInterval = c.RotationInterval()
 		}
 	}
 	return reflect.DeepEqual(a, b)

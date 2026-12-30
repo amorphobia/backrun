@@ -77,10 +77,8 @@ func previewImport(out io.Writer, t scheduler.Task, action string) error {
 		{m.CLIArguments, fmt.Sprintf(m.CLIArgumentCount, len(item.Arguments))},
 		{m.CLIWorkingDirectory, item.WorkingDirectory},
 		{m.CLIEnvironment, envPreview(item.Environment)},
-		{m.CLIStdin, item.Stdin},
-		{m.CLIStdout, item.Stdout},
-		{m.CLIStderr, item.Stderr},
 	}
+	rows = append(rows, item.streamRows()...)
 	rows = append(rows, item.policyRows()...)
 	rows = append(rows, [2]string{m.CLISupervisorPath, item.Supervisor}, [2]string{m.CLITaskPath, item.TaskPath})
 	_, err := io.WriteString(out, rows.text(""))
