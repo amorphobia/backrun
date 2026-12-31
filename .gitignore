@@ -1,4 +1,5 @@
 /.cache/
 /dist/
+/internal/i18n/messages_gen.go
 *.exe
 *.syso

@@ -690,6 +690,8 @@ CLI 优先使用当前终端的 `EDITOR`，支持带参数的命令，如 `$env:
 
 在 Windows x64 上安装 Go 1.27.3 或以上版本和 MinGW-w64，确保 `go` 和 `windres` 均在 `PATH` 中。本轮使用 Go 1.27.5。在仓库根目录依次执行以下命令。
 
+**首次克隆或解压源码后，请先执行 `go generate .`，再运行测试、静态检查或构建。** Git 忽略生成的 `internal/i18n/messages_gen.go` 和 `backrun_windows_amd64.syso`。如果编辑器提示 `undefined: Messages`，请先生成这两个文件。
+
 ```powershell
 go mod download
 go mod verify
@@ -699,11 +701,11 @@ go vet ./...
 go build -trimpath -ldflags="-s -w" -o dist/backrun.exe .
 ```
 
-构建前请运行 `go generate .`。[资源生成程序](assets/generate.go) 用 MyGo 从 [`assets/backrun.svg`](assets/backrun.svg) 渲染九种尺寸的图标。16、20 px 只使用 `#gear` 组中的绿色齿轮和白色圆心，上下各留 1 px。24、32、40、48、64、128 和 256 px 保留叠放窗口和齿轮。程序将这些图标打包为临时 ICO，再由 `windres` 按照[资源定义](assets/backrun.rc)，将图标、[应用清单](assets/backrun.manifest)和[版本号](internal/version/version.go) 编译到 `backrun_windows_amd64.syso`。临时 ICO 会自动清理，Git 会忽略 `.syso`。
+翻译源文件在 [internal/i18n/locales](internal/i18n/locales) 中，按语言和模块拆分。两种语言使用相同的键名和 Go 格式占位符。[消息生成器](internal/i18n/cmd/catalog/main.go) 校验重复键、缺失翻译和占位符，并生成 `Messages` 结构体。构建时通过 `go:embed` 将 JSON 嵌入 EXE，无需分发语言文件。
 
-翻译源文件在 [internal/i18n/locales](internal/i18n/locales) 中，按语言和模块拆分。两种语言使用相同的键名和 Go 格式占位符。`go generate .` 会校验重复键、缺失翻译和占位符，并生成 [Go 消息字段](internal/i18n/messages_gen.go)。更新翻译后请重新生成并运行 `go test ./...`。构建时通过 `go:embed` 将 JSON 嵌入 EXE，无需分发语言文件。
+[资源生成程序](assets/generate.go) 用 MyGo 从 [`assets/backrun.svg`](assets/backrun.svg) 渲染九种尺寸的图标。16、20 px 只使用 `#gear` 组中的绿色齿轮和白色圆心，上下各留 1 px。24、32、40、48、64、128 和 256 px 保留叠放窗口和齿轮。程序将这些图标打包为临时 ICO，再由 `windres` 按照[资源定义](assets/backrun.rc)，将图标、[应用清单](assets/backrun.manifest)和[版本号](internal/version/version.go) 编译到 `backrun_windows_amd64.syso`。临时 ICO 会自动清理。
 
-`go build` 会自动链接已有的资源文件，但不会运行生成命令。修改 SVG、清单或版本号后，请重新运行 `go generate .` 再构建。主窗口和各对话框按窗口 DPI 从 EXE 的图标组中加载标题栏小图标，运行时无需额外的资源文件。
+`go build` 和 `go test` 不会自动执行生成命令。修改翻译、SVG、清单或版本号后，请重新运行 `go generate .` 再测试和构建。主窗口和各对话框按窗口 DPI 从 EXE 的图标组中加载标题栏小图标，运行时无需额外的资源文件。
 
 `version` 与 Windows 文件属性共用版本号。构建时有未提交修改，提交号会带上 `-dirty` 后缀。GUI、`status` 和 `info` 显示短提交号，例如 `0e4bcc6-dirty`，`version` 保留完整提交号。JSON 仍分别提供 `revision` 和 `modified`。使用源码压缩包或显式指定 `-buildvcs=false` 时，缺少提交记录会显示“未知”。运行时无需安装 Git。
 
