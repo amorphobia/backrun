@@ -3,6 +3,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"time"
@@ -48,7 +49,7 @@ func open(command, name string, createFolder bool) (*Service, error) {
 		}
 	}
 	switch command {
-	case "list", "get", "status", "info", "export", "check", "log":
+	case "list", "get", "status", "info", "export", "check", "log", "repair-preview":
 	default:
 		if !s.escalateOnly {
 			s.unlock, err = acquire("manage", 20000)
@@ -287,6 +288,10 @@ func control(s taskController, name, command string, expected *scheduler.Task, s
 	if command == "start" && t.Active() {
 		return i18n.Text().AppAlreadyRunning, nil
 	}
+	// A forced restart still needs permission to start the replacement.
+	if (command == "start" || command == "restart") && t.DemandStartDisabled {
+		return "", errors.New(i18n.Text().AppDemandStartDisabled)
+	}
 	original := t
 	stopping := (command == "stop" || command == "restart") && t.Active()
 	if stopping {
@@ -318,6 +323,9 @@ func control(s taskController, name, command string, expected *scheduler.Task, s
 	if stopping {
 		stopped(original.Name)
 		if command == "restart" && !t.SameDefinition(original) {
+			if t.DemandStartDisabled {
+				return "", fmt.Errorf(i18n.Text().AppRestartFailed, errors.New(i18n.Text().AppDemandStartDisabled))
+			}
 			return "", errors.New(i18n.Text().AppChangedDuringRestart)
 		}
 	}
@@ -328,6 +336,9 @@ func control(s taskController, name, command string, expected *scheduler.Task, s
 		return "", errors.New(i18n.Text().AppUnknownControlCommand)
 	}
 	if err := s.Start(name); err != nil {
+		if stopping {
+			return "", fmt.Errorf(i18n.Text().AppRestartFailed, err)
+		}
 		return "", err
 	}
 	return i18n.Text().AppStartAccepted, nil

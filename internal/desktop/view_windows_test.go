@@ -2,12 +2,14 @@ package desktop
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
 	"github.com/amorphobia/backrun/internal/core"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/instance"
 	"github.com/amorphobia/backrun/internal/resultcode"
 	"github.com/amorphobia/backrun/internal/scheduler"
@@ -23,6 +25,57 @@ func exampleTasks() []scheduler.Task {
 	return []scheduler.Task{
 		{Name: "资料同步", State: "Running", Config: cfg, Command: "D:\\Tools\\backrun.exe", LastRun: "2026-12-27 09:12:06", LastResult: &result},
 		{Name: "日志归档", State: "Ready", Config: config.Config{Executable: "C:\\Tools\\Archive\\archive.exe"}},
+	}
+}
+
+func TestDemandStartActions(t *testing.T) {
+	defer i18n.Set("zh-CN")
+	for _, locale := range []string{"zh-CN", "en-US"} {
+		i18n.Set(locale)
+		t.Run(locale, checkDemandStartActions)
+	}
+}
+
+func checkDemandStartActions(t *testing.T) {
+	msg := i18n.Text()
+	for _, modern := range []bool{true, false} {
+		for _, task := range exampleTasks() {
+			task.DemandStartDisabled = true
+			m := newManager()
+			m.setTasks([]scheduler.Task{task}, "")
+			m.instances = map[string]*instance.Details{task.Name: {ConfigState: instance.ConfigPending}}
+			var action string
+			m.dispatch = func(command string, _ scheduler.Task) { action = command }
+			tt := ui.NewTester(func(c *ui.Context) { applyTheme(c, modern); m.content(c) }, 904, 650)
+			if !tt.HasText(msg.AppDemandStartDisabled) || task.Active() && !tt.HasText(msg.GUIPending) {
+				t.Fatalf("missing overview or pending notice: %v", tt.Texts())
+			}
+			restart := msg.GUIRestart
+			if task.Active() {
+				restart = msg.GUIRestartNow
+			}
+			for _, label := range []string{msg.GUIStart, restart} {
+				if button, ok := tt.AccessByRole(ui.RoleButton, label); !ok || !button.Disabled {
+					t.Fatalf("expected disabled %q button for %s", label, task.State)
+				}
+			}
+			if err := tt.RightClick(task.Name); err != nil || len(tt.Menu()) == 0 {
+				t.Fatalf("missing task menu: %v", err)
+			}
+			for _, label := range []string{msg.GUIStart, restart} {
+				if !slices.Contains(tt.Menu(), label) || tt.ChooseMenuItem(label) == nil || action != "" {
+					t.Fatalf("expected disabled %q in menu for %s: %v", label, task.State, tt.Menu())
+				}
+			}
+			if task.Active() {
+				if err := tt.ChooseMenuItem(msg.GUIForceStop); err != nil || action != "force-stop" {
+					t.Fatalf("force stop: %q, %v", action, err)
+				}
+				if err := tt.Click(msg.GUIStop); err != nil || action != "stop" {
+					t.Fatalf("stop: %q, %v", action, err)
+				}
+			}
+		}
 	}
 }
 

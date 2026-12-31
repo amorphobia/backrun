@@ -70,6 +70,21 @@ func TestParseDefinition(t *testing.T) {
 	}
 }
 
+func TestAllowStartOnDemand(t *testing.T) {
+	base, err := parseDefinition(fixturePath, fixtureName, fixtureSID, fixtureXML, fixtureData)
+	if err != nil || base.DemandStartDisabled {
+		t.Fatalf("implicit demand start: %+v, %v", base, err)
+	}
+	for _, value := range []string{"true", "1", "false", "0"} {
+		doc := strings.Replace(fixtureXML, "</Settings>", "<AllowStartOnDemand>"+value+"</AllowStartOnDemand></Settings>", 1)
+		task, err := parseDefinition(fixturePath, fixtureName, fixtureSID, doc, fixtureData)
+		disabled := value == "false" || value == "0"
+		if err != nil || task.DemandStartDisabled != disabled || task.SameDefinition(base) == disabled || !task.Config.Autostart {
+			t.Errorf("AllowStartOnDemand=%s: %+v, %v", value, task, err)
+		}
+	}
+}
+
 func TestRejectForeignTaskLocation(t *testing.T) {
 	for _, path := range []string{`\Other\备份 Worker`, `\Backrun\Nested\备份 Worker`, `\Backrun\其他名称`} {
 		if _, err := parseDefinition(path, fixtureName, fixtureSID, fixtureXML, fixtureData); err == nil {

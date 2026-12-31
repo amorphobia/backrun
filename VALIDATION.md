@@ -2,6 +2,13 @@
 
 2026-12-24，Windows 11 25H2 x64，系统版本 10.0.26200.9278，交互式普通账户，令牌中无本机 Administrators 组。Windows PowerShell 5.1.26100.9278、PowerShell 7.7.0、系统 CMD。Go 1.27.5，windows/amd64，GOAMD64=v1。Windows Server 2022 Desktop Experience 本轮未执行。
 
+## 2026-12-31 发布前审查修复
+
+- 基于 `4bf3c57` 工作区执行 `go generate .`，独立构建 `dist\review\backrun.exe`，版本仍为 0.22.0，大小 13,391,872 字节，SHA-256 为 `6df9d9cbc1e623d4485d21d92d4320506913a2e8dc359a8e7ad4363a9e68a675`。
+- `go test -count=1 ./...`、`go test -race -count=1 ./...`、`go vet ./...` 和 `go vet ./assets/generate.go` 通过。R10、R17 的 CLI 定向测试连续运行 50 轮通过，使用同步管道、锁替身和部分写入后报错的输出端，覆盖写入阻塞、断管和批量操作错误。
+- Windows 11 普通账户下，[T05、T18、T19、T26、T27、T28、T32](integration/Test-Windows.ps1) 通过。T32 在临时任务运行时通过 COM 禁止按需启动，重复启动返回成功，普通和强制重启均返回 1，原进程保持运行。强制停止后启动返回 1，单项检查报告一项警告并返回 0。编辑说明、重新绑定及重命名均保留原设置。测试仅修改并清理本次创建的任务。
+- MyGo 离线测试覆盖经典与现代主题。R07 验证中英文按钮和菜单状态、概览提示及配置待生效提示。R09 验证菜单打开时暂停刷新、关闭后恢复及同名任务变更。R19 验证关闭自启时恢复有效的延迟数值和单位。未在 Windows Server 上实测，未执行真实注销和登录。
+
 ## 2026-12-30 0.22 监管程序路径修复与重新绑定
 
 - 在 0.21 工作区上执行 `go generate .`，独立构建 `dist\0.22\backrun.exe`，大小 13,369,344 字节，SHA-256 为 `f49a8033e73aeb1ec17b176823b37af5d5d5a355b2d0ea7f02759b2591759831`。中英文帮助和 Windows 产品版本已核对。保留 `dist\backrun.exe` 和 `dist\0.21\backrun.exe`，未修改已有任务。

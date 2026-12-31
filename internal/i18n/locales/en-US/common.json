@@ -133,6 +133,8 @@
   "AppChangedDuringStop": "Task changed while stopping. Skipped forced termination. Refresh and try again",
   "AppUnknownControl": "Cannot safely start or stop a task with unknown scheduler state",
   "AppAlreadyRunning": "Task is already running or queued",
+  "AppDemandStartDisabled": "On-demand start is disabled. In Task Scheduler, open the task’s properties and select “Allow task to be run on demand” on the Settings tab.",
+  "AppRestartFailed": "The previous instance stopped, but the restart failed. %w",
   "AppExitTimeout": "Timed out waiting for the previous instance to exit. No new instance requested",
   "AppSupervisorExitFailed": "Could not confirm that the old supervisor exited. No new instance requested",
   "AppChangedDuringRestart": "Task settings changed while stopping. No new instance started. Refresh and try again",

@@ -24,14 +24,15 @@ const (
 )
 
 type Task struct {
-	Name       string
-	Command    string
-	Config     config.Config
-	State      string
-	LastRun    string
-	LastResult *uint32
-	HasLogon   bool
-	instances  int32
+	Name                string
+	Command             string
+	Config              config.Config
+	State               string
+	LastRun             string
+	LastResult          *uint32
+	HasLogon            bool
+	DemandStartDisabled bool
+	instances           int32
 }
 
 func (t Task) Active() bool { return t.instances > 0 || t.State == "Running" || t.State == "Queued" }
@@ -282,7 +283,8 @@ func (s *Store) verifySaved(t Task, flags int) error {
 
 // SameDefinition compares the saved settings, excluding transient run state and history.
 func (a Task) SameDefinition(b Task) bool {
-	return a.Name == b.Name && a.Command == b.Command && a.HasLogon == b.HasLogon && sameConfig(a.Config, b.Config)
+	return a.Name == b.Name && a.Command == b.Command && a.HasLogon == b.HasLogon &&
+		a.DemandStartDisabled == b.DemandStartDisabled && sameConfig(a.Config, b.Config)
 }
 
 func sameConfig(a, b config.Config) bool {
@@ -366,6 +368,10 @@ func (s *Store) Start(name string) error {
 		return err
 	}
 	if !t.Active() {
+		// Run can report success without doing anything when demand start is off.
+		if t.DemandStartDisabled {
+			return errors.New(i18n.Text().AppDemandStartDisabled)
+		}
 		b.call(reg, "Run", nil)
 	}
 	return b.err

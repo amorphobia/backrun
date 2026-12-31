@@ -105,6 +105,13 @@ func Check(t scheduler.Task, preview bool) ([]CheckResult, error) {
 	} else if t.State == "Unknown" {
 		def.Level, def.Message = "warning", i18n.Text().AppCheckUnknown
 	}
+	if t.DemandStartDisabled && def.Level != "error" {
+		if def.Level == "warning" {
+			def.Message += " · " + i18n.Text().AppDemandStartDisabled
+		} else {
+			def.Level, def.Message = "warning", i18n.Text().AppDemandStartDisabled
+		}
+	}
 	rotate := c.RotationMode() != "off"
 	noFiles := c.Stdout == "" && c.Stderr == ""
 	probe := func(key, path string) CheckResult {

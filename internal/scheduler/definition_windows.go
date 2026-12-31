@@ -39,6 +39,7 @@ type definition struct {
 	}
 	Settings struct {
 		MultipleInstancesPolicy string
+		AllowStartOnDemand      *bool
 		RestartOnFailure        *struct{}
 	}
 }
@@ -126,5 +127,10 @@ func parseDefinition(path, name, sid, taskXML, data string) (Task, error) {
 			return t, err
 		}
 	}
-	return Task{Name: name, Command: a.Command, Config: c, HasLogon: len(d.Triggers.Items) == 1}, nil
+	// The XML counterpart of ITaskSettings.AllowDemandStart defaults to true.
+	allow := d.Settings.AllowStartOnDemand
+	return Task{
+		Name: name, Command: a.Command, Config: c, HasLogon: len(d.Triggers.Items) == 1,
+		DemandStartDisabled: allow != nil && !*allow,
+	}, nil
 }

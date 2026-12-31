@@ -36,7 +36,8 @@ func (s *Store) rename(name, newName string, expected *Task) error {
 
 	// Edit a detached definition, preserving the original supervisor path,
 	// trigger details, disabled state and unrelated Task Scheduler settings.
-	next := Task{Name: newName, Command: old.Command, HasLogon: old.HasLogon, Config: old.Config, State: old.State}
+	next := old
+	next.Name = newName
 	action := b.object(b.object(def, "Actions"), "Item", 1)
 	b.put(action, "Arguments", actionArgs(newName))
 	b.put(b.object(def, "RegistrationInfo"), "URI", TaskPath(newName))

@@ -133,6 +133,8 @@
   "AppChangedDuringStop": "停止期间任务发生变化，未强制终止，请刷新后重试",
   "AppUnknownControl": "调度器状态未知，无法安全启停",
   "AppAlreadyRunning": "任务已在运行或排队",
+  "AppDemandStartDisabled": "任务计划程序已禁止按需启动。请在任务属性的“设置”中勾选“允许按需运行任务”。",
+  "AppRestartFailed": "原实例已停止，未能重新启动。%w",
   "AppExitTimeout": "等待旧实例退出超时，未请求新实例",
   "AppSupervisorExitFailed": "等待旧监管进程退出失败，未请求新实例",
   "AppChangedDuringRestart": "停止期间任务配置已改变，未启动新实例，请刷新后重试",

@@ -11,7 +11,8 @@ import (
 )
 
 type logonDelayInput struct {
-	amount, unit string
+	amount, unit         string
+	lastAmount, lastUnit string
 }
 
 // Use the largest exact unit, so opening and saving a mixed duration such
@@ -24,7 +25,8 @@ func newLogonDelayInput(d time.Duration) logonDelayInput {
 	case d > 0 && d%time.Minute == 0:
 		unit, scale = "m", time.Minute
 	}
-	return logonDelayInput{strconv.FormatInt(int64(d/scale), 10), unit}
+	amount := strconv.FormatInt(int64(d/scale), 10)
+	return logonDelayInput{amount: amount, unit: unit, lastAmount: amount, lastUnit: unit}
 }
 
 func (f logonDelayInput) duration() (time.Duration, error) {
@@ -51,6 +53,15 @@ func (f *logonDelayInput) view(c *ui.Context, enabled *bool) {
 	msg := i18n.Text()
 	ui.Row(c).FillWidth().Gap(8).Children(func() {
 		ui.Checkbox(c, enabled, msg.GUIStartAtLogon).Tooltip(msg.GUIStartAtLogonHint)
+		// Keep both parts of the latest valid edit. A disabled field must
+		// never leave the user with a validation error they cannot fix.
+		if f.amount != f.lastAmount || f.unit != f.lastUnit {
+			if _, err := f.duration(); err == nil {
+				f.lastAmount, f.lastUnit = f.amount, f.unit
+			} else if !*enabled {
+				f.amount, f.unit = f.lastAmount, f.lastUnit
+			}
+		}
 		ui.Text(c, msg.GUIDelay).Margin(0, 0, 0, 16).TextColor(c.Theme().TextMuted)
 		ui.TextInput(c, &f.amount).Label(msg.GUILogonDelay).Width(104).Disabled(!*enabled).Tooltip(msg.GUILogonDelayHint)
 		durationUnit(c, &f.unit, false).Label(msg.GUILogonUnit).Width(88).Disabled(!*enabled)

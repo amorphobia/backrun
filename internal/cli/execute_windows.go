@@ -134,12 +134,7 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 	if r.Command == "import" {
 		return importTask(r, in, out)
 	}
-	operation := r.Command
-	if r.Command == "stop" && r.Force {
-		// Allow a forced stop to interrupt another client's graceful wait.
-		operation = "force-stop"
-	}
-	s, err := core.Open(operation, r.Name)
+	s, err := core.Open(r.serviceCommand(), r.Name)
 	if err != nil {
 		return err
 	}
@@ -157,13 +152,45 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 		}
 		return list(out, tasks, r.JSON)
 	}
-	if r.Command == "log" {
+	switch r.Command {
+	case "check", "export", "get", "info", "log", "status":
 		t, err := s.Get(r.Name)
-		// A terminal editor can block until the user exits. Release COM first.
 		s.Close()
 		if err != nil {
 			return err
 		}
+		return showTask(r, t, out, diag)
+	default:
+		return manage(s, r, out, diag)
+	}
+}
+
+func (r Request) serviceCommand() string {
+	switch {
+	case r.Command == "stop" && r.Force:
+		// Allow a forced stop to interrupt another client's graceful wait.
+		return "force-stop"
+	case r.Command == "repair" && r.DryRun:
+		return "repair-preview"
+	default:
+		return r.Command
+	}
+}
+
+func showTask(r Request, t scheduler.Task, out, diag io.Writer) error {
+	switch r.Command {
+	case "check":
+		return check(out, t, r.JSON)
+	case "export":
+		return exportTask(r, t, out)
+	case "get":
+		if r.Key == "env" && r.Env.Name != "" {
+			return getEnvValue(out, t.Config, r.Env.Name)
+		}
+		return get(out, t.Config, r.Key)
+	case "info":
+		return info(out, t, r.JSON)
+	case "log":
 		path, stream, err := logfile.Select(t.Config, r.Stream)
 		if err != nil {
 			return err
@@ -172,58 +199,55 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 			fmt.Fprintf(diag, i18n.Text().CLIPendingStream, stream)
 		}
 		return logfile.OpenCLI(path, r.GUI)
+	case "status":
+		return status(out, t, r.JSON)
+	default:
+		return errors.New(i18n.Text().CLIUnknownOperation)
 	}
-	defer s.Close()
-	switch r.Command {
-	case "check":
-		t, err := s.Get(r.Name)
-		if err != nil {
-			return err
-		}
-		return check(out, t, r.JSON)
-	case "export":
-		t, err := s.Get(r.Name)
-		if err != nil {
-			return err
-		}
-		return exportTask(r, t, out)
-	case "repair":
+}
+
+type taskManager interface {
+	Close()
+	Repair(string, bool, bool) ([]core.RepairResult, []error, error)
+	ConfigureEnv(string, config.EnvVar, bool) error
+	ConfigureArguments(string, []string) error
+	Configure(string, string, *string) error
+	Control(string, string) (string, error)
+	ControlForce(string, string) (string, error)
+	Add(string, config.Config) error
+	Copy(string, string, bool) error
+	Rename(string, string) error
+	Remove(string) error
+}
+
+// A pipe can block indefinitely. Release the management and retry locks
+// before writing even the first warning or success message.
+func manage(s taskManager, r Request, out, diag io.Writer) error {
+	if r.Command == "repair" {
 		results, warnings, err := s.Repair(r.Name, r.DryRun, r.Rebind)
+		s.Close()
 		if err != nil {
 			return err
 		}
-		for _, w := range warnings {
-			fmt.Fprintln(diag, i18n.Text().CLISkipped, w)
-		}
-		if len(results) == 0 {
-			fmt.Fprintln(out, i18n.Text().CLINoTasks)
-		}
-		var failures []error
-		for _, item := range results {
-			if item.Err != nil {
-				failures = append(failures, fmt.Errorf("%s: %w", item.Name, item.Err))
-				continue
-			}
-			fmt.Fprintf(out, "%s: %s\n", item.Name, item.Message)
-		}
-		return errors.Join(failures...)
-	case "get":
-		t, err := s.Get(r.Name)
-		if err != nil {
-			return err
-		}
-		if r.Key == "env" && r.Env.Name != "" {
-			return getEnvValue(out, t.Config, r.Env.Name)
-		}
-		return get(out, t.Config, r.Key)
+		return printRepair(out, diag, results, warnings, r.DryRun)
+	}
+	message, err := changeTask(s, r)
+	s.Close()
+	if err != nil {
+		return err
+	}
+	return printSuccess(out, message)
+}
+
+func changeTask(s taskManager, r Request) (string, error) {
+	m := i18n.Text()
+	switch r.Command {
 	case "set", "reset":
 		if config.IsEnvKey(r.Key) {
-			if err := s.ConfigureEnv(r.Name, r.Env, r.Command == "reset"); err != nil {
-				return err
-			}
-			_, err = fmt.Fprintf(out, i18n.Text().CLIEnvironmentUpdated, r.Name)
-			return err
+			err := s.ConfigureEnv(r.Name, r.Env, r.Command == "reset")
+			return fmt.Sprintf(m.CLIEnvironmentUpdated, r.Name), err
 		}
+		var err error
 		if r.Key == "arguments" {
 			err = s.ConfigureArguments(r.Name, r.Config.Arguments)
 		} else {
@@ -233,54 +257,63 @@ func Execute(r Request, in io.Reader, out, diag io.Writer) error {
 			}
 			err = s.Configure(r.Name, r.Key, value)
 		}
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(out, i18n.Text().CLISettingUpdated, r.Name, r.Key)
-		return err
+		return fmt.Sprintf(m.CLISettingUpdated, r.Name, r.Key), err
 	case "start", "stop", "restart":
 		control := s.Control
 		if r.Force {
 			control = s.ControlForce
 		}
 		message, err := control(r.Name, r.Command)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(out, "%s: %s\n", r.Name, message)
-	case "status", "info":
-		t, err := s.Get(r.Name)
-		if err != nil {
-			return err
-		}
-		if r.Command == "info" {
-			return info(out, t, r.JSON)
-		}
-		return status(out, t, r.JSON)
+		return fmt.Sprintf("%s: %s\n", r.Name, message), err
 	case "add":
-		if err := s.Add(r.Name, r.Config); err != nil {
-			return err
-		}
-		fmt.Fprintf(out, i18n.Text().CLITaskRegistered, r.Name)
+		return fmt.Sprintf(m.CLITaskRegistered, r.Name), s.Add(r.Name, r.Config)
 	case "copy":
-		if err := s.Copy(r.Name, r.NewName, r.Config.Autostart); err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(out, i18n.Text().CLITaskCopied, r.Name, r.NewName)
-		return err
+		return fmt.Sprintf(m.CLITaskCopied, r.Name, r.NewName), s.Copy(r.Name, r.NewName, r.Config.Autostart)
 	case "rename":
-		if err := s.Rename(r.Name, r.NewName); err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(out, i18n.Text().CLITaskRenamed, r.Name, r.NewName)
-		return err
+		return fmt.Sprintf(m.CLITaskRenamed, r.Name, r.NewName), s.Rename(r.Name, r.NewName)
 	case "remove":
-		if err := s.Remove(r.Name); err != nil {
-			return err
-		}
-		fmt.Fprintf(out, i18n.Text().CLITaskRemoved, r.Name)
+		return fmt.Sprintf(m.CLITaskRemoved, r.Name), s.Remove(r.Name)
 	default:
-		return errors.New(i18n.Text().CLIUnknownOperation)
+		return "", errors.New(m.CLIUnknownOperation)
+	}
+}
+
+func printSuccess(out io.Writer, message string) error {
+	if _, err := io.WriteString(out, message); err != nil {
+		return fmt.Errorf(i18n.Text().CLIResultWriteFailed, err)
 	}
 	return nil
+}
+
+func printWarnings(diag io.Writer, warnings []error) error {
+	for _, w := range warnings {
+		if _, err := fmt.Fprintln(diag, i18n.Text().CLISkipped, w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func printRepair(out, diag io.Writer, results []core.RepairResult, warnings []error, dryRun bool) error {
+	warnErr := printWarnings(diag, warnings)
+	var outErr error
+	if len(results) == 0 {
+		_, outErr = fmt.Fprintln(out, i18n.Text().CLINoTasks)
+	}
+	// The whole batch has run. Collect failures even after stdout breaks.
+	var failures []error
+	for _, item := range results {
+		if item.Err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", item.Name, item.Err))
+		} else if outErr == nil {
+			_, outErr = fmt.Fprintf(out, "%s: %s\n", item.Name, item.Message)
+		}
+	}
+	if err := errors.Join(warnErr, outErr); err != nil {
+		if !dryRun && len(results) > len(failures) {
+			err = fmt.Errorf(i18n.Text().CLIRepairWriteFailed, err)
+		}
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
 }

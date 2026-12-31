@@ -42,14 +42,15 @@ func TestLogonDelayControls(t *testing.T) {
 		task := exampleTasks()[0]
 		task.Config.AutostartDelay = 90 * time.Second
 		d := editDialog{parent: newManager(), action: "edit", original: task, form: newTaskEditor(task.Name, task.Config)}
-		tt := ui.NewTester(func(c *ui.Context) { applyTheme(c, modern); d.content(c) }, 534, 320)
+		content := func(c *ui.Context) { applyTheme(c, modern); d.content(c) }
+		tt := ui.NewTester(content, 534, 320)
 		click := func(label string) {
 			t.Helper()
 			if err := tt.Click(label); err != nil {
 				t.Fatalf("click %s: %v, controls %v", label, err, tt.Texts())
 			}
 		}
-		check := func(wantEnabled bool, wantDelay time.Duration, dirty bool) {
+		check := func(wantEnabled bool, wantDelay time.Duration, dirty bool) config.Config {
 			t.Helper()
 			name, saved, err := d.result()
 			if err != nil || name != task.Name || saved.Autostart != wantEnabled || saved.AutostartDelay != wantDelay || d.dirty() != dirty {
@@ -58,6 +59,27 @@ func TestLogonDelayControls(t *testing.T) {
 			if strings.Contains(d.savedMessage(name, saved), "重启") {
 				t.Fatal("changing the logon trigger required a restart")
 			}
+			return saved
+		}
+		replaceAmount := func(amount string) {
+			t.Helper()
+			click("登录自启延迟")
+			tt.Key(ui.Ctrl, ui.KeyA)
+			if amount == "" {
+				tt.Key(0, ui.KeyBackspace)
+			} else {
+				tt.Type(amount)
+			}
+		}
+		checkRecovery := func(delay time.Duration, dirty bool) {
+			t.Helper()
+			if _, _, err := d.result(); err == nil || !d.dirty() {
+				t.Fatalf("enabled invalid delay %+v: dirty=%v, err=%v", d.form.logonDelay, d.dirty(), err)
+			}
+			click("登录时自动启动")
+			check(false, delay, true)
+			click("登录时自动启动")
+			check(true, delay, dirty)
 		}
 		for _, scale := range []float32{1.25, 1} {
 			tt.SetPreferences(ui.Preferences{TextScale: scale})
@@ -80,9 +102,9 @@ func TestLogonDelayControls(t *testing.T) {
 		check(false, 90*time.Second, true)
 		click("登录时自动启动")
 		check(true, 90*time.Second, false)
-		click("登录自启延迟")
-		tt.Key(ui.Ctrl, ui.KeyA)
-		tt.Type("2")
+		replaceAmount("")
+		checkRecovery(90*time.Second, false)
+		replaceAmount("2")
 		click("登录自启延迟单位")
 		click("分钟")
 		check(true, 2*time.Minute, true)
@@ -92,6 +114,28 @@ func TestLogonDelayControls(t *testing.T) {
 		click("登录自启延迟单位")
 		click("小时")
 		check(true, 2*time.Hour, true)
+		replaceAmount("-1")
+		checkRecovery(2*time.Hour, true)
+		click("登录自启延迟单位")
+		click("秒")
+		replaceAmount("3000000")
+		click("登录自启延迟单位")
+		click("小时") // The same amount overflows in hours.
+		checkRecovery(3000000*time.Second, true)
+		replaceAmount("0")
+		replaceAmount("")
+		checkRecovery(0, true)
+
+		// Reopen a saved, disabled trigger with the default delay.
+		click("登录时自动启动")
+		task.Config = check(false, 0, true)
+		d.original, d.form = task, newTaskEditor(task.Name, task.Config)
+		tt = ui.NewTester(content, 534, 320)
+		check(false, 0, false)
+		click("登录时自动启动")
+		replaceAmount("")
+		click("登录时自动启动")
+		check(false, 0, false)
 	}
 }
 

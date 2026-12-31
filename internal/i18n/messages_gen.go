@@ -65,6 +65,7 @@ type Messages struct {
 	AppConsecutiveLimit           string
 	AppDefaultEditor              string
 	AppDeleteOriginal             string
+	AppDemandStartDisabled        string
 	AppDescriptionInvalid         string
 	AppEditorBatch                string
 	AppEditorParse                string
@@ -165,6 +166,7 @@ type Messages struct {
 	AppRestartCapInvalid          string
 	AppRestartCapTooSmall         string
 	AppRestartDelayInvalid        string
+	AppRestartFailed              string
 	AppRestartLimitInvalid        string
 	AppRestartPolicyInvalid       string
 	AppRestartResetInvalid        string
@@ -394,6 +396,7 @@ type Messages struct {
 	CLIRepairDetail               string
 	CLIRepairExample              string
 	CLIRepairSummary              string
+	CLIRepairWriteFailed          string
 	CLIReplace                    string
 	CLIResetAfter                 string
 	CLIResetDetail                string
@@ -407,6 +410,7 @@ type Messages struct {
 	CLIRestartSummary             string
 	CLIRestartTotal               string
 	CLIResult                     string
+	CLIResultWriteFailed          string
 	CLIRunDetail                  string
 	CLIRunSummary                 string
 	CLIRuntime                    string

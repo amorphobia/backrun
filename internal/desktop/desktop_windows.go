@@ -58,10 +58,24 @@ type manager struct {
 	busy, message            string
 	stopping                 *pendingStop
 	loadErr                  error
+	menuTask                 *scheduler.Task
+	queuedActions            int
 	refreshing               bool
 	refreshID                uint64
 	nextRefresh              time.Time
+	pendingRefresh           *taskRefresh
+	readTasks                func(func(taskRefresh))
 	dispatch                 func(string, scheduler.Task)
+}
+
+type taskRefresh struct {
+	tasks     []scheduler.Task
+	paths     supervisorPaths
+	instances map[string]*instance.Details
+	warnings  []error
+	err       error
+	prefer    string
+	onSuccess func()
 }
 
 type pendingStop struct {
@@ -73,6 +87,7 @@ func (s *pendingStop) matches(name string) bool { return s != nil && s.name == n
 
 func newManager() *manager {
 	m := &manager{selected: -1}
+	m.readTasks = m.readTaskSnapshot
 	m.events.read = m.readEvents
 	m.outputs = outputActions{lookup: m.lookupOutputApps, open: m.openOutput}
 	m.list.Selected = &m.selected
@@ -80,7 +95,11 @@ func newManager() *manager {
 	// Dispatch outside the frame. Native dialogs can run a nested event loop.
 	m.dispatch = func(action string, t scheduler.Task) {
 		pending := m.stopping
+		// The menu may close and the view rebuild before Update runs.
+		// Give the chosen operation a chance to supersede a held refresh.
+		m.queuedActions++
 		m.window.Update(func() {
+			defer func() { m.queuedActions-- }()
 			if m.window.IsDestroyed() || m.editing {
 				return
 			}
@@ -160,6 +179,18 @@ func (m *manager) refreshThen(prefer string, onSuccess func()) {
 	m.refreshID++
 	id := m.refreshID
 	m.refreshing = true
+	m.pendingRefresh = nil
+	m.readTasks(func(r taskRefresh) {
+		if id != m.refreshID {
+			return
+		}
+		r.prefer, r.onSuccess = prefer, onSuccess
+		m.pendingRefresh = &r
+		m.applyRefresh()
+	})
+}
+
+func (m *manager) readTaskSnapshot(done func(taskRefresh)) {
 	go func() {
 		tasks, warnings, err := loadTasks()
 		paths := inspectSupervisors(tasks)
@@ -172,34 +203,49 @@ func (m *manager) refreshThen(prefer string, onSuccess func()) {
 			}
 		}
 		m.window.Update(func() {
-			if id != m.refreshID || m.window.IsDestroyed() {
-				return
-			}
-			m.refreshing = false
-			m.nextRefresh = time.Now().Add(5 * time.Second)
-			// The active window polls every five seconds. Log a continuous
-			// scheduler outage once, until a successful refresh clears it.
-			if err != nil && m.loadErr == nil {
-				reportGUIError("read-tasks", err)
-			}
-			m.loadErr = err
-			m.instances = instances
-			if err == nil {
-				m.warnings = warnings
-				m.paths = paths
-				m.setTasks(tasks, prefer)
-				if onSuccess != nil {
-					onSuccess()
-				}
+			if !m.window.IsDestroyed() {
+				done(taskRefresh{tasks: tasks, paths: paths, instances: instances, warnings: warnings, err: err})
 			}
 		})
 	}()
+}
+
+func (m *manager) canRefresh() bool {
+	return m.menuTask == nil && m.queuedActions == 0 && m.busy == "" && !m.editing
+}
+
+func (m *manager) applyRefresh() {
+	r := m.pendingRefresh
+	if r == nil || !m.canRefresh() {
+		return
+	}
+	m.pendingRefresh = nil
+	m.refreshing = false
+	m.nextRefresh = time.Now().Add(5 * time.Second)
+	// The active window polls every five seconds. Log a continuous
+	// scheduler outage once, until a successful refresh clears it.
+	if r.err != nil && m.loadErr == nil {
+		reportGUIError("read-tasks", r.err)
+	}
+	m.loadErr = r.err
+	m.instances = r.instances
+	if r.err == nil {
+		m.warnings = r.warnings
+		m.paths = r.paths
+		m.setTasks(r.tasks, r.prefer)
+		if r.onSuccess != nil {
+			r.onSuccess()
+		}
+	}
 }
 
 func (m *manager) perform(action string, t scheduler.Task) {
 	msg := i18n.Text()
 	switch action {
 	case "refresh":
+		if m.menuTask != nil {
+			return
+		}
 		m.message, m.checks = "", nil
 		m.events.current = nil
 		m.outputs.cache = nil

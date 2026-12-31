@@ -3,8 +3,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Exe,
-    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29', 'T30', 'T31')]
-    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29', 'T30', 'T31'),
+    [ValidateSet('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T12', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29', 'T30', 'T31', 'T32')]
+    [string[]] $Cases = @('T03', 'T04', 'T05', 'T06', 'T07', 'T08', 'T09', 'T10', 'T11', 'T13', 'T14', 'T15', 'T16', 'T17', 'T18', 'T19', 'T20', 'T21', 'T22', 'T23', 'T24', 'T25', 'T26', 'T27', 'T28', 'T29', 'T30', 'T31', 'T32'),
     [ValidateRange(3, 1000)] [int] $Cycles = 6,
     [ValidateRange(15, 300)] [int] $DesktopSeconds = 60
 )
@@ -1710,6 +1710,44 @@ function Test-T31([string] $Name) {
         [Convert]::ToHexString([IO.File]::ReadAllBytes($second)) -ceq $last -and
         [Convert]::ToHexString([IO.File]::ReadAllBytes($log)) -ceq 'FF4F000AFE45000A') 'Startup rotation or retention failed'
     Remove-Demo $Name
+}
+
+function Test-T32([string] $Name) {
+    New-Demo $Name -Hold '2m'
+    $null = Invoke-CLI @('start', $Name)
+    $child = Wait-Observation $Name 1 child
+
+    # Simulate a user clearing the on-demand checkbox on a live task.
+    $def = (Confirm-TestTask $Name).Definition
+    Assert-Result $def.Settings.AllowDemandStart 'New task disallows on-demand start'
+    $def.Settings.AllowDemandStart = $false
+    $null = $scheduler.GetFolder('\Backrun').RegisterTaskDefinition($Name, $def, 4, $sid, $null, 3, $null)
+    $null = Invoke-CLI @('start', $Name)
+    foreach ($argsForRestart in @('restart', $Name), @('restart', '--force', $Name)) {
+        $result = Invoke-CLI $argsForRestart -Fail -Details
+        Assert-Result ($result.Code -eq 1 -and $result.Diagnostic.Contains('允许按需运行任务') -and
+            (Test-Alive $child.PID) -and @(Get-Observations $Name).Count -eq 1) 'Restart disrupted the running task'
+    }
+    $null = Invoke-CLI @('stop', $Name, '--force')
+    Wait-Result { !(Test-Alive $child.PID) } 'stop with on-demand start disabled'
+    $result = Invoke-CLI @('start', $Name) -Fail -Details -Language 'en-US'
+    Assert-Result ($result.Code -eq 1 -and $result.Diagnostic.Contains('Allow task to be run on demand')) 'Start reported false success'
+    $report = Invoke-CLI @('check', $Name, '-j') | ConvertFrom-Json
+    $warning = $report.checks | Where-Object key -ceq 'definition'
+    Assert-Result ($report.errors -eq 0 -and $report.warnings -eq 1 -and $report.checks.Count -eq 7 -and
+        $warning.level -ceq 'warning' -and $warning.message.Contains('允许按需运行任务')) 'Missing demand-start warning'
+
+    $null = Invoke-CLI @('set', $Name, 'description', 'T32')
+    Copy-Item -LiteralPath $runner -Destination $repairCopy -Force
+    $null = Invoke-CLI @('repair', $Name, '--rebind') -Program $repairCopy
+    $renamed = "$Name renamed"
+    $pending.Add($renamed)
+    $null = Invoke-CLI @('rename', $Name, $renamed)
+    $null = $pending.Remove($Name)
+    $saved = (Confirm-TestTask $renamed).Definition
+    Assert-Result (!$saved.Settings.AllowDemandStart -and $saved.RegistrationInfo.Description -ceq 'T32' -and
+        $saved.Actions.Item(1).Path -eq $repairCopy) 'Edit, repair or rename lost the demand-start setting'
+    Remove-Demo $renamed
 }
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()

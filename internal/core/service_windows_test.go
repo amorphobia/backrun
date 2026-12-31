@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"golang.org/x/sys/windows"
 )
@@ -72,6 +73,9 @@ func (s *fakeController) stopTask(scheduler.Task) error {
 	if s.fail == "edited" {
 		s.task.Command = "new.exe"
 	}
+	if s.fail == "demand" {
+		s.task.DemandStartDisabled = true
+	}
 	return nil
 }
 
@@ -109,6 +113,37 @@ func TestReportConfirmedStop(t *testing.T) {
 	}
 }
 
+func TestDemandStartDisabled(t *testing.T) {
+	msg := i18n.Text()
+	for _, tc := range []struct{ command, state, wantCalls, wantErr string }{
+		{"start", "Running", "get", ""},
+		{"start", "Queued", "get", ""},
+		{"start", "Ready", "get", msg.AppDemandStartDisabled},
+		{"restart", "Ready", "get", msg.AppDemandStartDisabled},
+		{"restart", "Running", "get", msg.AppDemandStartDisabled},
+		{"restart", "Queued", "get", msg.AppDemandStartDisabled},
+		{"stop", "Running", "get stop get report", ""},
+	} {
+		task := scheduler.Task{Name: t.TempDir(), State: tc.state, DemandStartDisabled: true}
+		s := &fakeController{task: task}
+		_, err := control(s, task.Name, tc.command, &task, func(string) { s.calls = append(s.calls, "report") })
+		if calls := strings.Join(s.calls, " "); calls != tc.wantCalls || (err != nil) != (tc.wantErr != "") ||
+			err != nil && err.Error() != tc.wantErr {
+			t.Errorf("%s %s: calls %q, error %v", tc.command, tc.state, calls, err)
+		}
+	}
+}
+
+func TestDemandStartDisabledWhileStopping(t *testing.T) {
+	task := scheduler.Task{Name: t.TempDir(), State: "Running"}
+	s := &fakeController{task: task, fail: "demand"}
+	_, err := control(s, task.Name, "restart", nil, func(string) { s.calls = append(s.calls, "report") })
+	if strings.Join(s.calls, " ") != "get stop get report" || err == nil ||
+		!strings.Contains(err.Error(), "原实例已停止") || !strings.Contains(err.Error(), i18n.Text().AppDemandStartDisabled) {
+		t.Fatalf("restart after disabling demand start: calls %v, error %v", s.calls, err)
+	}
+}
+
 func TestEditedTask(t *testing.T) {
 	for _, tc := range []struct {
 		hadTrigger, wasEnabled, enable, wantTrigger bool
@@ -122,7 +157,7 @@ func TestEditedTask(t *testing.T) {
 	} {
 		old := scheduler.Task{
 			Name: "Demo", Command: "D:\\tools\\backrun.exe", State: "Running",
-			HasLogon: tc.hadTrigger, Config: config.Config{Autostart: tc.wasEnabled, Description: "旧说明"},
+			HasLogon: tc.hadTrigger, DemandStartDisabled: true, Config: config.Config{Autostart: tc.wasEnabled, Description: "旧说明"},
 		}
 		cfg := config.Config{
 			Executable: "D:\\apps\\worker.exe", Arguments: []string{"", "a b"}, Autostart: tc.enable,

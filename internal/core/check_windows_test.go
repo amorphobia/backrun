@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/amorphobia/backrun/internal/config"
+	"github.com/amorphobia/backrun/internal/i18n"
 	"github.com/amorphobia/backrun/internal/scheduler"
 	"golang.org/x/sys/windows"
 )
@@ -64,6 +65,26 @@ func TestCheckDefaults(t *testing.T) {
 		}
 	}
 	task.Config.Environment[0].Value = "hidden-\x00"
+	checkLevels(t, task, map[string]string{"definition": "error"})
+}
+
+func TestCheckDemandStartDisabled(t *testing.T) {
+	task := taskForCheck(t)
+	task.DemandStartDisabled = true
+	msg := i18n.Text()
+	report := CheckAll([]scheduler.Task{task}, 0)
+	if report.Warnings != 1 || report.Errors != 0 || len(report.Tasks) != 1 ||
+		report.Tasks[0].Level != "warning" || !strings.Contains(report.Tasks[0].Summary(), msg.AppDemandStartDisabled) {
+		t.Fatalf("all-task check lost demand-start warning: %+v", report)
+	}
+	for state, reason := range map[string]string{"Ready": "", "Running": "", "Disabled": msg.AppCheckDisabled, "Unknown": msg.AppCheckUnknown} {
+		task.State = state
+		results := checkLevels(t, task, map[string]string{"definition": "warning"})
+		if !strings.Contains(results[0].Message, msg.AppDemandStartDisabled) || !strings.Contains(results[0].Message, reason) {
+			t.Errorf("%s: lost definition warning: %+v", state, results[0])
+		}
+	}
+	task.Name = ""
 	checkLevels(t, task, map[string]string{"definition": "error"})
 }
 

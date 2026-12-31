@@ -27,16 +27,11 @@ func (m *manager) view(c *ui.Context) {
 }
 
 func (m *manager) content(c *ui.Context) {
-	if !m.nextRefresh.IsZero() && !m.refreshing && !m.editing && m.busy == "" && c.WindowActive() && !c.WindowHidden() {
-		if wait := m.nextRefresh.Sub(c.Now()); wait > 0 {
-			c.After(wait)
-		} else {
-			m.refresh("")
-		}
-	}
+	// Publish a held snapshot before building any row or detail pane.
+	m.applyRefresh()
 	if m.busy == "" && !m.editing {
 		switch {
-		case c.Shortcut(0, ui.KeyF5):
+		case c.Shortcut(0, ui.KeyF5) && m.menuTask == nil:
 			m.dispatch("refresh", scheduler.Task{})
 		case c.Shortcut(ui.Ctrl, ui.KeyN) && m.loadErr == nil:
 			m.dispatch("add", scheduler.Task{})
@@ -54,6 +49,14 @@ func (m *manager) content(c *ui.Context) {
 		})
 		m.statusBar(c)
 	})
+	// The list has now seen any menu opened in this pass.
+	if m.canRefresh() && !m.refreshing && !m.nextRefresh.IsZero() && c.WindowActive() && !c.WindowHidden() {
+		if wait := m.nextRefresh.Sub(c.Now()); wait > 0 {
+			c.After(wait)
+		} else {
+			m.refresh("")
+		}
+	}
 }
 
 const newTaskMenuWidth = 24
@@ -111,7 +114,7 @@ func (m *manager) sidebar(c *ui.Context) {
 				if ui.Button(c, msg.GUICheckAll).MinHeight(30).PaddingX(pad).Tooltip(msg.GUICheckAllHint).Clicked() {
 					m.dispatch("check-all", scheduler.Task{})
 				}
-				if ui.Button(c, msg.GUIRefresh).MinHeight(30).PaddingX(pad).Tooltip("F5").Clicked() {
+				if ui.Button(c, msg.GUIRefresh).MinHeight(30).PaddingX(pad).Disabled(m.menuTask != nil).Tooltip("F5").Clicked() {
 					m.dispatch("refresh", scheduler.Task{})
 				}
 			})
@@ -120,6 +123,10 @@ func (m *manager) sidebar(c *ui.Context) {
 		if t.Radius == 0 {
 			rail.Border(1, t.Border).Background(paper(c))
 		}
+		// PopoverMenu rebuilds its items only while shown. Keep its original
+		// task across passes, and detect dismissal even without a choice.
+		previous := m.menuTask
+		m.menuTask = nil
 		rail.Children(func() {
 			ui.Row(c).Height(31).Padding(0, 10).Shrink(0).Children(func() {
 				ui.Text(c, msg.GUITaskName).TextColor(t.TextMuted).Grow(1)
@@ -137,7 +144,7 @@ func (m *manager) sidebar(c *ui.Context) {
 			}
 			list := ui.List(c, &m.list, len(m.tasks)).Grow(1).FillWidth().Label(msg.GUITaskList)
 			list.Rows(func(row ui.ListRow) {
-				m.taskRow(row, m.tasks[row.Index])
+				m.taskRow(row, m.tasks[row.Index], previous)
 			})
 			if list.Changed() {
 				m.selectionChanged()
@@ -148,6 +155,10 @@ func (m *manager) sidebar(c *ui.Context) {
 				}
 			}
 		})
+		if (previous == nil) != (m.menuTask == nil) {
+			// The toolbar was built before this pass knew the menu state.
+			c.Invalidate()
+		}
 	})
 }
 
@@ -156,7 +167,7 @@ func (m *manager) selectionChanged() {
 	m.events.scope = eventsCurrent
 }
 
-func (m *manager) taskRow(row ui.ListRow, task scheduler.Task) {
+func (m *manager) taskRow(row ui.ListRow, task scheduler.Task, previous *scheduler.Task) {
 	c := row.Context
 	t := c.Theme()
 	selected := row.Selected()
@@ -168,12 +179,17 @@ func (m *manager) taskRow(row ui.ListRow, task scheduler.Task) {
 	}
 	r := ui.Row(c.Key(task.Name)).FillWidth().MinHeight(33).Padding(4, 10)
 	r.PopoverMenu(func(menu *ui.Menu) {
+		m.menuTask = previous
+		if previous == nil || previous.Name != task.Name {
+			snapshot := task
+			m.menuTask = &snapshot
+		}
 		if m.selected != row.Index {
 			m.selected = row.Index
 			m.selectionChanged()
 			c.Invalidate()
 		}
-		m.taskMenu(menu, task)
+		m.taskMenu(menu, *m.menuTask)
 	})
 	if selected {
 		if t.Radius > 0 && !c.Preferences().HighContrast {
@@ -264,7 +280,7 @@ type taskAction struct {
 
 func (m *manager) runActions(task scheduler.Task) []taskAction {
 	msg := i18n.Text()
-	canRun := task.State == "Ready" || task.State == "Running" || task.State == "Queued"
+	canRun := !task.DemandStartDisabled && (task.State == "Ready" || task.State == "Running" || task.State == "Queued")
 	active := task.Active() && !m.isStopping(task)
 	restart := msg.GUIRestart
 	if m.restartPending(task) {
@@ -436,6 +452,9 @@ func instanceOverview(c *ui.Context, d *instance.Details) {
 func (m *manager) overview(c *ui.Context, task scheduler.Task) {
 	msg := i18n.Text()
 	cfg := task.Config
+	if task.DemandStartDisabled {
+		ui.Text(c, msg.AppDemandStartDisabled).FillWidth().TextColor(c.Theme().Warning).Margin(0, 0, 7, 0)
+	}
 	showPathFirst := m.paths.actions[task.Command] != "" || m.supervisorPending(task)
 	if showPathFirst {
 		m.supervisorProperty(c, task)
